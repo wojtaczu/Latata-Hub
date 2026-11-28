@@ -386,6 +386,10 @@ async function runConfigAndIntegrityTest() {
 
   const creditsStat = await tjs.stat(base + '/assets/Credits.html').catch(() => null);
   assert(creditsStat !== null && (creditsStat.size || 0) > 100, 'assets/Credits.html exists');
+  const installEnStat = await tjs.stat(base + '/assets/INSTALL (EN).txt').catch(() => null);
+  assert(installEnStat !== null && (installEnStat.size || 0) > 200, 'assets/INSTALL (EN).txt installation guide exists');
+  const installPlStat = await tjs.stat(base + '/assets/INSTRUKCJA (PL).txt').catch(() => null);
+  assert(installPlStat !== null && (installPlStat.size || 0) > 200, 'assets/INSTRUKCJA (PL).txt installation guide exists');
 
   // 5. Native Bundle & Distribution Assets (verified if dist/ exists)
   const appStat = await tjs.stat(base + '/dist/Latata.Hub.app').catch(() => null);

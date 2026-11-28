@@ -1,0 +1,54 @@
+========================================================================
+  Latata.Hub v1.4.0 — Instrukcja Instalacji dla macOS (Apple Silicon)
+========================================================================
+
+Dziękujemy za pobranie Latata.Hub!
+Ultralekki, natywny monitor systemu i podzespołów dla macOS (~35 MB RAM).
+
+------------------------------------------------------------------------
+  KROK 1: Przenieś do folderu Aplikacje (Programy)
+------------------------------------------------------------------------
+Przeciągnij plik "Latata.Hub.app" do folderu "/Applications" (Programy).
+
+------------------------------------------------------------------------
+  KROK 2: Pierwsze uruchomienie (blokada macOS Gatekeeper)
+------------------------------------------------------------------------
+Ponieważ Latata.Hub to w 100% darmowy projekt open-source rozwijany bez
+płatnego certyfikatu Apple Developer ID, przy pierwszym uruchomieniu
+system macOS może wyświetlić ostrzeżenie:
+  - „Aplikacja Latata.Hub.app jest uszkodzona i nie można jej otworzyć”
+  - „Apple nie może sprawdzić, czy Latata.Hub.app nie zawiera złośliwego
+     oprogramowania”
+
+Aby odblokować aplikację, otwórz systemowy Terminal i wklej jednorazowo
+poniższe polecenie (a następnie naciśnij Enter):
+
+    xattr -cr /Applications/Latata.Hub.app
+
+Po wykonaniu polecenia uruchom Latata.Hub normalnie z folderu Aplikacje
+lub przez Spotlight.
+
+(Alternatywnie bez Terminala: po próbie otwarcia wejdź w Ustawienia
+systemowe -> Prywatność i ochrona -> przewiń na dół i kliknij
+„Otwórz mimo to” przy komunikacie o Latata.Hub).
+
+------------------------------------------------------------------------
+  KROK 3: Język i szybkie wskazówki
+------------------------------------------------------------------------
+* Zmiana języka (PL / EN): Kliknij przycisk [ 🇬🇧 EN / 🇵🇱 PL ] w lewym
+  górnym rogu okna widżetu, aby błyskawicznie przełączyć język.
+* Pasek menu i widżet pulpitu: Aplikacja wyświetla okno telemetryczne
+  na biurku oraz wskaźnik „CPU · RAM” w górnym pasku menu macOS.
+* Zawsze na wierzchu: Kliknij [ Przypnij ] w nagłówku, aby utrzymać
+  okno nad wszystkimi aplikacjami.
+* Tryb Caffeinate: Kliknij ikonę [ ☕ ], aby zablokować usypianie Maca.
+
+------------------------------------------------------------------------
+  Linki i Kontakt
+------------------------------------------------------------------------
+* Strona projektu:     https://latacz.online/hub/
+* Repozytorium GitHub: https://github.com/wojtaczu/Latata-Hub
+* Wesprzyj twórcę:     https://paypal.me/wojtaczu
+* Kontakt (E-mail):    lataczwojciech@proton.me
+
+© 2026 Wojciech Łatacz. Oprogramowanie na licencji MIT.

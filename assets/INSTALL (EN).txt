@@ -1,0 +1,52 @@
+========================================================================
+  Latata.Hub v1.4.0 — Installation Guide for macOS (Apple Silicon)
+========================================================================
+
+Thank you for downloading Latata.Hub!
+Ultra-lightweight native macOS system & hardware monitor (~35 MB RAM).
+
+------------------------------------------------------------------------
+  STEP 1: Move to Applications
+------------------------------------------------------------------------
+Drag and drop "Latata.Hub.app" into your "/Applications" folder.
+
+------------------------------------------------------------------------
+  STEP 2: First Launch (macOS Gatekeeper Notice)
+------------------------------------------------------------------------
+Because Latata.Hub is a 100% free, open-source project distributed
+without a paid Apple Developer ID certificate, macOS Gatekeeper may block
+the first launch with a message such as:
+  - "Latata.Hub.app is damaged and can't be opened"
+  - "Apple could not verify Latata.Hub.app is free of malware"
+
+To allow the app to run, open the Terminal app and run this command once:
+
+    xattr -cr /Applications/Latata.Hub.app
+
+Then open Latata.Hub from /Applications or Spotlight as usual.
+
+(Alternative without Terminal: Try to open the app once, then go to
+System Settings -> Privacy & Security -> scroll down and click
+"Open Anyway" next to Latata.Hub.)
+
+------------------------------------------------------------------------
+  STEP 3: Language & Quick Tips
+------------------------------------------------------------------------
+* Interface Language: Click the [ 🇬🇧 EN / 🇵🇱 PL ] pill button in the
+  top-left header of the widget to switch between English and Polish.
+* Menu Bar & Desktop Widget: Latata.Hub runs both on your desktop and in
+  the top macOS Menu Bar (showing live CPU & RAM percentages).
+* Pin Always on Top: Click [ Pin ] in the header to float the widget
+  above all windows, or unpin it to keep it on the desktop layer.
+* Caffeinate Mode: Click the [ ☕ ] icon to prevent your Mac from
+  going to sleep.
+
+------------------------------------------------------------------------
+  Links & Support
+------------------------------------------------------------------------
+* Official Website:  https://latacz.online/hub/
+* GitHub Repository: https://github.com/wojtaczu/Latata-Hub
+* Support / Coffee:  https://paypal.me/wojtaczu
+* Contact Author:    lataczwojciech@proton.me
+
+© 2026 Wojciech Łatacz. Released under the MIT License.

@@ -9,6 +9,7 @@
     "dev": "tinyjs dev",
     "build": "tinyjs build",
     "build:native": "clang -O3 -fobjc-arc -arch arm64 -arch x86_64 -framework Cocoa -framework IOKit -framework CoreWLAN -framework SystemConfiguration src/native/macmon.m -o executables/macmon",
+    "build:zip": "rm -rf dist/release-pkg dist/Latata.Hub-macos-arm64.zip && mkdir -p dist/release-pkg && cp -R dist/Latata.Hub.app dist/release-pkg/ && cp 'assets/INSTALL (EN).txt' 'assets/INSTRUKCJA (PL).txt' dist/ && cp 'assets/INSTALL (EN).txt' 'assets/INSTRUKCJA (PL).txt' dist/release-pkg/ && ditto -c -k --sequesterRsrc dist/release-pkg dist/Latata.Hub-macos-arm64.zip && rm -rf dist/release-pkg",
     "test": "./test/run-e2e.sh",
     "test:ui": "./test/run-e2e.sh --ui"
   },
