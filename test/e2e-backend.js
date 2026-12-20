@@ -309,8 +309,16 @@ async function runBackendApiTest() {
   // Verify WebView Crash & Blank-Screen Self-Healing (onNavigate crash -> app.reload + heartbeat)
   assert(typeof mainMod.onNavigate === 'function', 'main.js exports onNavigate crash recovery handler');
   assert(typeof mainMod.onSystem === 'function', 'main.js exports onSystem sleep/wake handler');
+  assert(typeof mainMod.onHotkey === 'function', 'main.js exports onHotkey global shortcut handler');
   assert(typeof mainMod.api.uiHeartbeat === 'function', 'api.uiHeartbeat is exported function');
   assert(typeof mainMod.api.setUiVisibility === 'function', 'api.setUiVisibility is exported function');
+  let hideCalled = 0;
+  let showCalled = 0;
+  mockApp.win.hide = async () => { hideCalled++; };
+  mockApp.win.show = async () => { showCalled++; };
+  await mainMod.onHotkey('toggle-window', mockApp);
+  await mainMod.onHotkey('toggle-window', mockApp);
+  assert(hideCalled === 1 && showCalled === 1, 'onHotkey("toggle-window") toggles window visibility cleanly');
   let reloadCalled = 0;
   mockApp.reload = async () => { reloadCalled++; };
   await mainMod.onNavigate({ window: 'main', kind: 'crash' }, mockApp);
@@ -347,6 +355,8 @@ async function runConfigAndIntegrityTest() {
   assert(tinyConfig.name === 'latata-hub', `tinyjs.json name is 'latata-hub' (${tinyConfig.name})`);
   assert(tinyConfig.title === 'Latata.Hub', `tinyjs.json title is 'Latata.Hub' (${tinyConfig.title})`);
   assert(tinyConfig.id === 'app.tinyjs.latata.hub', `tinyjs.json id is 'app.tinyjs.latata.hub' (${tinyConfig.id})`);
+  assert(tinyConfig.version === '1.5.0', `tinyjs.json version is '1.5.0' (${tinyConfig.version})`);
+  assert(tinyConfig.windowPlacement === true, 'tinyjs.json enables windowPlacement persistence');
   assert(typeof tinyConfig.permissions?.downloads === 'string' && tinyConfig.permissions.downloads.length > 0, 'tinyjs.json declares permissions.downloads');
   assert(typeof tinyConfig.permissions?.desktop === 'string' && tinyConfig.permissions.desktop.length > 0, 'tinyjs.json declares permissions.desktop');
 
@@ -366,6 +376,10 @@ async function runConfigAndIntegrityTest() {
   assert(!htmlText.includes('id="btnDiskUp"'), 'index.html has removed obsolete #btnDiskUp (Wstecz) button');
   assert(htmlText.includes('id="btnScanDiskUsage"'), 'index.html includes #btnScanDiskUsage refresh button');
   assert(htmlText.includes('id="speedtestModes"'), 'index.html includes #speedtestModes selector pills');
+  assert(htmlText.includes('id="speedtestHistory"'), 'index.html includes #speedtestHistory recent results list');
+  assert(htmlText.includes('id="procsFilterInput"'), 'index.html includes #procsFilterInput quick filter');
+  assert(htmlText.includes('id="smartAlertBanner"'), 'index.html includes #smartAlertBanner in-app alert banner');
+  assert(htmlText.includes('id="btnDiskParent"'), 'index.html includes #btnDiskParent up-one-folder button');
   assert(htmlText.includes('id="wifiSsidVal"'), 'index.html includes #wifiSsidVal network name readout');
 
   // 4. Frontend CSS bugfix & JS syntax validation

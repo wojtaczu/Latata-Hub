@@ -52,6 +52,20 @@
       <button class="subnav-pill" id="subtabPorts" type="button" data-procs-sub="dev" title="Nasłuchujące porty deweloperskie i Docker">⇄ Porty TCP (<span id="procsPortsCount">0</span>)</button>
     </div>
 
+    <!-- Quick Search Filter for Processes & Ports -->
+    <div class="procs-filter-bar" id="procsFilterBar" hidden data-tiny-nodrag>
+      <input type="search" class="procs-filter-input" id="procsFilterInput" placeholder="🔍 Filtruj proces, PID lub port..." autocomplete="off" spellcheck="false" />
+    </div>
+
+    <!-- Quiet In-App Smart Alert Banner -->
+    <div class="smart-alert-banner" id="smartAlertBanner" hidden data-tiny-nodrag>
+      <div class="smart-alert-content">
+        <strong class="smart-alert-title" id="smartAlertTitle"></strong>
+        <span class="smart-alert-body" id="smartAlertBody"></span>
+      </div>
+      <button class="smart-alert-close" id="btnDismissAlert" type="button" title="Zamknij alert">✕</button>
+    </div>
+
     <!-- Always-Visible Top Section: macOS Battery-Style 4 Rings + Live Status Strip -->
     <section class="rings-panel" id="ringsPanel">
       <div class="mini-hud" id="miniHudSystem">
@@ -496,6 +510,7 @@
               <div class="speedtest-prog-fill" id="speedtestFill" style="width: 0%"></div>
             </div>
           </div>
+          <div class="speedtest-history" id="speedtestHistory" hidden></div>
         </div>
       </article>
 
@@ -701,6 +716,7 @@
 
           <div class="disk-scope-bar" id="diskScopeBar">
             <div class="disk-scope-pills">
+              <button class="scope-pill back-pill" id="btnDiskParent" type="button" hidden title="Wróć poziom wyżej">↑ W górę</button>
               <button class="scope-pill active" type="button" data-disk-scope="" title="Przeskanuj katalog domowy użytkownika (~)">🏠 Domowy (~)</button>
               <button class="scope-pill" type="button" data-disk-scope="/Applications" title="Przeskanuj zainstalowane aplikacje (/Applications)">🚀 Aplikacje</button>
               <button class="scope-pill" type="button" data-disk-scope="~/Downloads" title="Przeskanuj katalog Pobrane (~/Downloads)">📥 Pobrane</button>

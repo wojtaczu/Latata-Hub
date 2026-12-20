@@ -33,7 +33,7 @@
 
 Pre-compiled standalone builds for **Apple Silicon (macOS 12 Monterey or newer, M1/M2/M3/M4)** are available on GitHub Releases:
 
-[![Download Latata.Hub](https://img.shields.io/badge/Download-Latata.Hub_v1.4.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
+[![Download Latata.Hub](https://img.shields.io/badge/Download-Latata.Hub_v1.5.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
 
 1. Download [`Latata.Hub-macos-arm64.zip`](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip).
 2. Unpack and drag `Latata.Hub.app` into your `/Applications` folder.
@@ -48,7 +48,7 @@ Pre-compiled standalone builds for **Apple Silicon (macOS 12 Monterey or newer, 
 
 - **RAM Footprint**: **~35 MB** total memory consumption (vs 250–400 MB in typical Electron-based apps).
 - **Idle CPU Usage**: **< 0.5%** on Apple Silicon M-series chips.
-- **Hardware Telemetry Latency**: **~140 ms** sampling pass with zero background disk thrashing.
+- **Hardware Telemetry Latency**: **~70 ms** warm sampling pass (targeted HID IORegistry queries) with zero background disk thrashing.
 - **Executable Bundle Size**: **~4 MB** compressed standalone `.app`.
 
 ---
@@ -56,12 +56,12 @@ Pre-compiled standalone builds for **Apple Silicon (macOS 12 Monterey or newer, 
 ## ✨ Features
 
 - **Apple-Style Status Rings**: Real-time circular gauges for CPU, RAM, GPU, and Wi-Fi signal.
-- **Network & Wi-Fi Diagnostics**: 3-mode Cloudflare Speedtest (`Quick 15MB`, `Standard 50MB`, `15s Stress Test`) with Peak speed, Ping & Jitter (`±ms`), Wi-Fi SSID & standard (`Wi-Fi 6`), RSSI/Noise/SNR, Gateway IP, DNS server, and session traffic counters.
+- **Network & Wi-Fi Diagnostics**: 3-mode Cloudflare Speedtest (`Quick`, `Standard`, `15s Stress Test`) measuring **Download + Upload**, recent test history, Ping & Jitter (`±ms`), Wi-Fi SSID & standard (`Wi-Fi 6`), RSSI/Noise/SNR, Gateway IP, DNS server, and session traffic counters.
 - **Battery & Peripheral Telemetry**: Live status for internal MacBook battery and connected Bluetooth accessories (AirPods, Magic Mouse, Trackpad, Keyboards).
-- **Disk Capacity & Storage Explorer**: Fast disk space analyzer with safe scanning for largest directories and files.
-- **Smart Cleaner**: Safely clean user app caches, system logs, DNS cache (`dscacheutil`), and Trash (with native confirmation).
-- **Top 10 Processes**: Ranked live CPU and RAM consumption with extracted native macOS application icons and 1-Click Process Kill (with PID recycling protection).
-- **Developer Localhost Port Inspector**: Real-time listing of listening TCP ports, bound services, Docker daemon status, and process termination.
+- **Disk Capacity & Storage Explorer**: Fast disk space analyzer with drill-down + parent-folder (`↑ Up`) navigation and safe scanning for largest directories and files.
+- **Smart Cleaner**: Safely clean user app caches, system logs, stale (>24h) temp files, DNS cache (`dscacheutil`), and Trash (with confirmation).
+- **Top 10 Processes & Localhost Port Inspector**: Live search filter, native macOS app icons, 1-Click Process Kill (with PID recycling protection), Docker daemon status, and 1-click browser launch (`🌐`) for localhost dev ports.
+- **Quiet In-App Alerts, Global Shortcut (`⌘⇧L`) & Window Memory**: Non-intrusive in-app alert banners (thermals, memory pressure, battery, network), persistent window placement, and instant global show/hide hotkey.
 - **Interactive Tooltip Engine**: Informative floating dark-glass tooltips with a quick titlebar `[ 💡 ON / OFF ]` toggle.
 - **Bilingual Interface**: Seamless one-click switching between English (`[ 🇬🇧 EN ]`) and Polish (`[ 🇵🇱 PL ]`) with persistent language selection.
 - **Window Management & Pinning**:

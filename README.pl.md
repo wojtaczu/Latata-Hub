@@ -33,7 +33,7 @@
 
 Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy, M1/M2/M3/M4)** jest dostępna w sekcji GitHub Releases:
 
-[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.4.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
+[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.5.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
 
 1. Pobierz plik [`Latata.Hub-macos-arm64.zip`](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip).
 2. Rozpakuj i przeciągnij `Latata.Hub.app` do folderu `/Applications` (Programy).
@@ -48,7 +48,7 @@ Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy
 
 - **Zużycie RAM**: **~35 MB** całkowitego narzutu pamięci (w porównaniu do 250–400 MB w typowych monitorach opartych na Electronie).
 - **Obciążenie CPU w spoczynku**: **< 0.5%** na układach Apple Silicon z serii M.
-- **Czas próbkowania telemetrii**: **~140 ms** (brak ciągłego mielenia dyskiem SSD w tle).
+- **Czas próbkowania telemetrii**: **~70 ms** na ciepło (celowane zapytania HID IORegistry, brak ciągłego mielenia dyskiem SSD w tle).
 - **Rozmiar gotowej aplikacji**: **~4 MB** skompresowana, samodzielna aplikacja `.app`.
 
 ---
@@ -56,12 +56,12 @@ Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy
 ## ✨ Główne Możliwości
 
 - **Pierścienie telemetryczne Apple**: Płynne, animowane pierścienie wskaźników obciążenia w czasie rzeczywistym dla procesora (CPU), pamięci RAM, grafiki (GPU) oraz siły sygnału Wi-Fi.
-- **Zaawansowana diagnostyka Sieci i Wi-Fi**: 3 tryby Speedtestu Cloudflare (`Szybki 15MB`, `Standard 50MB`, `15s Stress Test`) z pomiarem Peak, Ping i Jitter (`±ms`), nazwą sieci SSID i standardem (`Wi-Fi 6`), RSSI/Szum/SNR, adresem bramy (Router), DNS oraz licznikiem sesji.
+- **Zaawansowana diagnostyka Sieci i Wi-Fi**: 3 tryby Speedtestu Cloudflare (`Szybki`, `Standard`, `15s Stress Test`) z pomiarem **Download + Upload**, historią ostatnich pomiarów, Ping i Jitter (`±ms`), nazwą sieci SSID i standardem (`Wi-Fi 6`), RSSI/Szum/SNR, adresem bramy (Router), DNS oraz licznikiem sesji.
 - **Baterie i akcesoria Bluetooth**: Odczyt na żywo poziomu naładowania baterii wewnętrznej MacBooka oraz podłączonych peryferiów Bluetooth (AirPods, Magic Mouse, Magic Trackpad, klawiatury bezprzewodowe).
-- **Pojemność Dysku i Eksplorator pamięci masowej**: Szybki podgląd zajętości dysku SSD wraz z bezpiecznym skanerem największych folderów i plików w katalogu domowym i aplikacjach.
-- **Smart Cleaner (Czyszczenie Systemu)**: Bezpieczne czyszczenie pamięci podręcznej aplikacji (cache), logów użytkownika, pamięci podręcznej DNS (`dscacheutil`) oraz Kosza (z natywnym potwierdzeniem).
-- **Top 10 Procesów**: Lista procesów najbardziej obciążających CPU i RAM, zintegrowana z natywnymi ikonami aplikacji macOS oraz natychmiastowym przyciskiem zakończenia procesu (1-Click Kill z ochroną przed PID recycling).
-- **Inspektor portów Localhost dla deweloperów**: Podgląd na żywo nasłuchujących portów TCP, procesów deweloperskich, stanu silnika Docker oraz możliwość zwalniania zablokowanych portów.
+- **Pojemność Dysku i Eksplorator pamięci masowej**: Szybki podgląd zajętości dysku SSD z nawigacją w głąb i przyciskiem powrotu (`↑ W górę`) oraz bezpiecznym skanerem największych folderów i plików.
+- **Smart Cleaner (Czyszczenie Systemu)**: Bezpieczne czyszczenie pamięci podręcznej aplikacji (cache), logów użytkownika, starych (>24h) plików tymczasowych, pamięci podręcznej DNS (`dscacheutil`) oraz Kosza (z potwierdzeniem).
+- **Top 10 Procesów i Inspektor portów Localhost**: Szybka wyszukiwarka procesów/portów, natywne ikony aplikacji macOS, 1-Click Kill (z ochroną przed PID recycling), status Dockera oraz przycisk otwierania portów dev (`🌐`) w przeglądarce.
+- **Dyskretne alerty in-app, skrót globalny (`⌘⇧L`) i zapamiętywanie pozycji**: Nieinwazyjne bannery alertów wewnątrz widżetu (termika, RAM, bateria, sieć), zapamiętywanie pozycji okna między restartami i szybkie przywoływanie skrótem klawiszowym.
 - **Interaktywny silnik podpowiedzi (Tooltipy)**: Pływające dymki informacyjne z ciemnego szkła z wygodnym przełącznikiem `[ 💡 ON / OFF ]` na pasku tytułowym.
 - **Pełna dwujęzyczność**: Błyskawiczny przełącznik języka (`[ 🇬🇧 EN ]` / `[ 🇵🇱 PL ]`) z trwałym zapamiętywaniem preferencji użytkownika.
 - **Zarządzanie oknem widgetu**:

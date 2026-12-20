@@ -263,6 +263,9 @@ const I18N = {
     portsHeaderLabel: (n) => `Nasłuchujące porty TCP (${n})`,
     portsCols: 'Adres • RAM • Kill',
     portsEmpty: 'Brak aktywnych nasłuchujących portów TCP',
+    portsFilterPlaceholder: '🔍 Filtruj proces, PID lub port...',
+    openPortBrowserTitle: (port) => `Otwórz http://localhost:${port} w przeglądarce`,
+    noFilterMatches: 'Brak wyników pasujących do filtra',
     killPortTitle: (name, pid, port) => `Zwolnij port :${port} — zakończ ${name} (PID ${pid})`,
 
     cpuTitle: 'Procesor (CPU) — Top 10',
@@ -306,6 +309,8 @@ const I18N = {
     stModeLong: '🔥 15s',
     stModeLongTitle: 'Długi test stabilności łącza (15 sekund pełnego obciążenia)',
     speedtestMeasuringPing: 'Pomiar opóźnienia i stabilności (Ping & Jitter)...',
+    speedtestUploading: 'Pomiar wysyłania (Upload)...',
+    speedtestHistoryTitle: 'Ostatnie pomiary',
     speedtestDownloading: (mbps, remSec) =>
       remSec != null ? `Pobieranie: ${mbps} Mbps (pozostało ${remSec}s)...` : `Pobieranie próbki: ${mbps} Mbps...`,
     speedtestDoneResult: (mbps, mBps, lat, jit, peak) =>
@@ -366,6 +371,17 @@ const I18N = {
     btCharging: '⚡ Ładowanie',
     btHeadset: 'Słuchawka BT (HFP)',
     btConnected: 'Połączono',
+    btLeftShort: 'Lewa',
+    btRightShort: 'Prawa',
+    btCaseShort: 'Etui',
+    btLeftFull: 'Lewa (L)',
+    btRightFull: 'Prawa (P)',
+    btCaseFull: 'Etui (Case)',
+    hudDiskFallback: 'Dysk SSD',
+    diskParentBtn: '↑ W górę',
+    diskParentTitle: 'Wróć poziom wyżej',
+    homeFolderDisplay: '~ (Katalog domowy)',
+    alertDismissTitle: 'Zamknij alert',
 
     diskTitle: (name) => `Dysk (${name}) & Pojemność`,
     diskOccupied: 'zajęte',
@@ -523,6 +539,9 @@ const I18N = {
     portsHeaderLabel: (n) => `Listening TCP Ports (${n})`,
     portsCols: 'Address • RAM • Kill',
     portsEmpty: 'No active listening TCP ports',
+    portsFilterPlaceholder: '🔍 Filter process, PID or port...',
+    openPortBrowserTitle: (port) => `Open http://localhost:${port} in browser`,
+    noFilterMatches: 'No items match the current filter',
     killPortTitle: (name, pid, port) => `Release port :${port} — terminate ${name} (PID ${pid})`,
 
     cpuTitle: 'Processor (CPU) — Top 10',
@@ -566,6 +585,8 @@ const I18N = {
     stModeLong: '🔥 15s',
     stModeLongTitle: 'Sustained 15-second link stability stress test',
     speedtestMeasuringPing: 'Measuring latency & jitter (Ping)...',
+    speedtestUploading: 'Measuring upload speed (Upload)...',
+    speedtestHistoryTitle: 'Recent tests',
     speedtestDownloading: (mbps, remSec) =>
       remSec != null ? `Downloading: ${mbps} Mbps (${remSec}s left)...` : `Downloading sample: ${mbps} Mbps...`,
     speedtestDoneResult: (mbps, mBps, lat, jit, peak) =>
@@ -626,6 +647,17 @@ const I18N = {
     btCharging: '⚡ Charging',
     btHeadset: 'BT Headset (HFP)',
     btConnected: 'Connected',
+    btLeftShort: 'Left',
+    btRightShort: 'Right',
+    btCaseShort: 'Case',
+    btLeftFull: 'Left (L)',
+    btRightFull: 'Right (R)',
+    btCaseFull: 'Case',
+    hudDiskFallback: 'SSD Drive',
+    diskParentBtn: '↑ Up',
+    diskParentTitle: 'Go up one folder',
+    homeFolderDisplay: '~ (Home folder)',
+    alertDismissTitle: 'Dismiss alert',
 
     diskTitle: (name) => `Disk (${name}) & Capacity`,
     diskOccupied: 'used',
@@ -935,6 +967,18 @@ function setLanguage(lang) {
   const cleanerDnsStatus = $('cleanerDnsStatus');
   if (cleanerDnsStatus) cleanerDnsStatus.textContent = t('cleanerDnsDesc');
 
+  if ($('procsFilterInput')) {
+    $('procsFilterInput').placeholder = t('portsFilterPlaceholder');
+  }
+  if ($('btnDismissAlert')) {
+    $('btnDismissAlert').title = t('alertDismissTitle');
+  }
+  if ($('btnDiskParent')) {
+    $('btnDiskParent').textContent = t('diskParentBtn');
+    $('btnDiskParent').title = t('diskParentTitle');
+  }
+  renderSpeedtestHistory();
+
   if (window.tiny?.api) {
     tiny.api.call('setLanguage', { lang: currentLang }).catch(() => {});
   }
@@ -950,6 +994,8 @@ function setLanguage(lang) {
   }
 }
 
+let lastAppliedCompactMode = null;
+
 function applyWindowModeUI(desktopWidgetMode, compactMode) {
   if (typeof desktopWidgetMode === 'boolean') {
     const isAlwaysOnTop = !desktopWidgetMode;
@@ -957,16 +1003,20 @@ function applyWindowModeUI(desktopWidgetMode, compactMode) {
     $('layerLabel').textContent = isAlwaysOnTop ? t('pinned') : t('pin');
   }
   if (typeof compactMode === 'boolean') {
+    const changed = lastAppliedCompactMode !== compactMode;
+    lastAppliedCompactMode = compactMode;
     $('appShell').classList.toggle('compact-mode', compactMode);
     $('btnCompact').classList.toggle('active', !compactMode);
     $('compactLabel').textContent = compactMode ? t('expand') : t('collapse');
-    updateVisibleCards();
+    if (changed) {
+      updateVisibleCards();
+    }
   }
 }
 
 let currentFilter = 'dashboard';
 let procsSub = 'top-cpu';
-const recentlyKilledPids = new Map();
+let procsSearchQuery = '';
 const selectedJunkCats = new Set(['caches', 'dev', 'logs']);
 let pendingCleanConfirm = false;
 let cleanConfirmTimer = null;
@@ -1037,8 +1087,20 @@ function renderDiskUsage(usage) {
 
   const badge = $('diskUsagePathBadge');
   if (badge) {
-    badge.textContent = usage.displayPath || (currentLang === 'en' ? '~ (Home folder)' : '~ (Katalog domowy)');
+    const disp = usage.displayPath === '~' || !usage.displayPath
+      ? t('homeFolderDisplay')
+      : usage.displayPath;
+    badge.textContent = disp;
     badge.title = usage.rootPath || '';
+  }
+
+  const parentBtn = $('btnDiskParent');
+  if (parentBtn) {
+    const parentP = usage.parentPath ? String(usage.parentPath) : '';
+    parentBtn.hidden = !parentP;
+    parentBtn.dataset.parentPath = parentP;
+    parentBtn.textContent = t('diskParentBtn');
+    parentBtn.title = parentP ? `${t('diskParentTitle')} (${parentP})` : t('diskParentTitle');
   }
 
   const dirs = Array.isArray(usage.topDirs) ? usage.topDirs : [];
@@ -1239,7 +1301,7 @@ function btKindIcon(kind) {
     case 'earbud-left':
       return '🎧L';
     case 'earbud-right':
-      return '🎧P';
+      return currentLang === 'en' ? '🎧R' : '🎧P';
     case 'case':
       return '🔋';
     case 'headphones':
@@ -1257,6 +1319,15 @@ function btKindIcon(kind) {
   }
 }
 
+function localizedBtDisplayName(devItem) {
+  if (!devItem || typeof devItem !== 'object') return String(devItem || 'Bluetooth');
+  const base = String(devItem.baseName || devItem.name || 'Bluetooth').trim();
+  if (devItem.part === 'left') return `${base} — ${t('btLeftFull')}`;
+  if (devItem.part === 'right') return `${base} — ${t('btRightFull')}`;
+  if (devItem.part === 'case') return `${base} — ${t('btCaseFull')}`;
+  return base;
+}
+
 function ringStrokeClassForBattery(pct, charging) {
   if (charging) return 'ring-fg stroke-amber';
   if (pct <= 15) return 'ring-fg stroke-rose';
@@ -1271,9 +1342,9 @@ function shortBtName(devItem) {
       .replace(/^Apple\s+/i, '')
       .trim();
     const shortBase = base.length <= 7 ? base : base.slice(0, 6);
-    if (devItem.part === 'left') return `Lewa (${shortBase})`;
-    if (devItem.part === 'right') return `Prawa (${shortBase})`;
-    if (devItem.part === 'case') return `Etui (${shortBase})`;
+    if (devItem.part === 'left') return `${t('btLeftShort')} (${shortBase})`;
+    if (devItem.part === 'right') return `${t('btRightShort')} (${shortBase})`;
+    if (devItem.part === 'case') return `${t('btCaseShort')} (${shortBase})`;
   }
   const raw = String((devItem && devItem.name) || devItem || 'Bluetooth').trim();
   if (raw.length <= 10) return raw;
@@ -1348,13 +1419,17 @@ function updateVisibleCards() {
     cardsContainer.classList.toggle('hidden-for-dashboard', isDashboard);
   }
 
-  // 3. Procs subnav toggle & states
+  // 3. Procs subnav & filter bar toggle
   const procsSubnav = $('procsSubnav');
   if (procsSubnav) {
     procsSubnav.hidden = (currentFilter !== 'procs');
     document.querySelectorAll('[data-procs-sub]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.procsSub === procsSub);
     });
+  }
+  const procsFilterBar = $('procsFilterBar');
+  if (procsFilterBar) {
+    procsFilterBar.hidden = (currentFilter !== 'procs');
   }
 
   // 4. Cards visibility
@@ -1527,8 +1602,9 @@ function renderTelemetry(snap, forceFull = true) {
 
     if (devItem) {
       const p = Math.max(0, Math.min(100, Number(devItem.percent) || 0));
+      const fullBtName = localizedBtDisplayName(devItem);
       slotEl.classList.remove('empty-slot');
-      slotEl.title = `${devItem.name}: ${p}%${devItem.charging ? ` (${t('btCharging')})` : ''}`;
+      slotEl.title = `${fullBtName}: ${p}%${devItem.charging ? ` (${t('btCharging')})` : ''}`;
       setRing(ringEl, p);
       ringEl.setAttribute('class', ringStrokeClassForBattery(p, devItem.charging));
       iconEl.textContent = btKindIcon(devItem.kind);
@@ -1549,7 +1625,7 @@ function renderTelemetry(snap, forceFull = true) {
   const diskPct = Math.min(100, Math.max(0, Number(disk?.percent) || 0));
   if ($('hudDiskName')) {
     const rawDiskName = disk?.name || 'SSD';
-    $('hudDiskName').textContent = rawDiskName.length > 10 ? 'Dysk SSD' : rawDiskName;
+    $('hudDiskName').textContent = rawDiskName.length > 10 ? t('hudDiskFallback') : rawDiskName;
   }
   if ($('hudDiskCap')) {
     $('hudDiskCap').textContent = `${t('hudFree')}: ${fmtDiskGB(disk?.free || 0, 1).replace(' GB', '')} / ${fmtDiskGB(disk?.total || 0, 0)} (${diskPct.toFixed(0)}%)`;
@@ -1592,12 +1668,24 @@ function renderTelemetry(snap, forceFull = true) {
     $('procsPortsCount').textContent = portsList.length;
   }
   if ($('portsList') && (fullRender || (currentFilter === 'procs' && procsSub === 'dev'))) {
-    if (portsList.length === 0) {
-      $('portsList').innerHTML = `<div class="port-empty">${esc(t('portsEmpty'))}</div>`;
+    const q = procsSearchQuery.trim().toLowerCase();
+    const visiblePorts = q
+      ? portsList.filter(
+          (pt) =>
+            String(pt.name || '').toLowerCase().includes(q) ||
+            String(pt.port || '').includes(q) ||
+            String(pt.pid || '').includes(q)
+        )
+      : portsList;
+    if (visiblePorts.length === 0) {
+      $('portsList').innerHTML = `<div class="port-empty">${esc(q ? t('noFilterMatches') : t('portsEmpty'))}</div>`;
     } else {
-      $('portsList').innerHTML = portsList
+      $('portsList').innerHTML = visiblePorts
         .map((pt) => {
           const badgeClass = pt.isDevPort ? 'port-badge dev-port' : 'port-badge';
+          const openBtn = pt.isDevPort
+            ? `<button class="port-open-btn" type="button" data-open-port="${esc(pt.port)}" title="${esc(t('openPortBrowserTitle', pt.port))}">🌐</button>`
+            : '';
           return `
           <div class="proc-row">
             <div class="proc-left">
@@ -1609,7 +1697,8 @@ function renderTelemetry(snap, forceFull = true) {
             <div class="proc-right">
               <span class="proc-sub">${esc(pt.address)}</span>
               <span class="proc-sub">${esc(fmtBytes(pt.memBytes, 0))}</span>
-              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(pt.pid)}" data-kill-name="${esc(pt.name)} (:${esc(pt.port)})" title="${esc(t('killPortTitle', pt.name, pt.pid, pt.port))}">✕</button>
+              ${openBtn}
+              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(pt.pid)}" data-kill-name="${esc(pt.name)}" data-kill-port="${esc(pt.port)}" title="${esc(t('killPortTitle', pt.name, pt.pid, pt.port))}">✕</button>
             </div>
           </div>`;
         })
@@ -1733,27 +1822,37 @@ function renderTelemetry(snap, forceFull = true) {
     }
 
     if (Array.isArray(cpu?.topProcesses) && $('topCpuList')) {
-      const maxCpu = Math.max(20, ...(cpu.topProcesses.map((p) => Number(p.cpuPercent) || 0)));
-      $('topCpuList').innerHTML = cpu.topProcesses
-        .map((p) => {
-          const barW = Math.min(100, Math.max(2, ((Number(p.cpuPercent) || 0) / maxCpu) * 100));
-          return `
-          <div class="proc-row">
-            <div class="proc-bar-bg cpu-bar" style="width: ${barW.toFixed(1)}%"></div>
-            <div class="proc-left">
-              <span class="proc-rank">#${esc(p.rank)}</span>
-              ${renderProcIcon(p.icon, p.name, p.iconKey)}
-              <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
-              <span class="proc-pid">${esc(p.pid)}</span>
-            </div>
-            <div class="proc-right">
-              <span class="proc-sub">${esc(fmtBytes(p.memBytes, 0))}</span>
-              <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
-              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
-            </div>
-          </div>`;
-        })
-        .join('');
+      const q = procsSearchQuery.trim().toLowerCase();
+      const filteredCpu = q
+        ? cpu.topProcesses.filter(
+            (p) => String(p.name || '').toLowerCase().includes(q) || String(p.pid || '').includes(q)
+          )
+        : cpu.topProcesses;
+      if (filteredCpu.length === 0) {
+        $('topCpuList').innerHTML = `<div class="port-empty">${esc(t('noFilterMatches'))}</div>`;
+      } else {
+        const maxCpu = Math.max(20, ...(filteredCpu.map((p) => Number(p.cpuPercent) || 0)));
+        $('topCpuList').innerHTML = filteredCpu
+          .map((p) => {
+            const barW = Math.min(100, Math.max(2, ((Number(p.cpuPercent) || 0) / maxCpu) * 100));
+            return `
+            <div class="proc-row">
+              <div class="proc-bar-bg cpu-bar" style="width: ${barW.toFixed(1)}%"></div>
+              <div class="proc-left">
+                <span class="proc-rank">#${esc(p.rank)}</span>
+                ${renderProcIcon(p.icon, p.name, p.iconKey)}
+                <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
+                <span class="proc-pid">${esc(p.pid)}</span>
+              </div>
+              <div class="proc-right">
+                <span class="proc-sub">${esc(fmtBytes(p.memBytes, 0))}</span>
+                <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
+                <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
+              </div>
+            </div>`;
+          })
+          .join('');
+      }
     }
   }
 
@@ -1789,27 +1888,37 @@ function renderTelemetry(snap, forceFull = true) {
   $('ramCompVal').textContent = fmtGB(memory?.compressed || 0, 1);
 
   if (Array.isArray(memory?.topProcesses) && $('topRamList') && (fullRender || (currentFilter === 'procs' && procsSub === 'top-ram'))) {
-    const maxMem = Math.max(1, ...(memory.topProcesses.map((p) => Number(p.memBytes) || 0)));
-    $('topRamList').innerHTML = memory.topProcesses
-      .map((p) => {
-        const barW = Math.min(100, Math.max(3, ((Number(p.memBytes) || 0) / maxMem) * 100));
-        return `
-        <div class="proc-row">
-          <div class="proc-bar-bg ram-bar" style="width: ${barW.toFixed(1)}%"></div>
-          <div class="proc-left">
-            <span class="proc-rank">#${esc(p.rank)}</span>
-            ${renderProcIcon(p.icon, p.name, p.iconKey)}
-            <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
-            <span class="proc-pid">${esc(p.pid)}</span>
-          </div>
-          <div class="proc-right">
-            <span class="proc-sub">${esc(Number(p.memPercent || 0).toFixed(1))}%</span>
-            <span class="proc-primary ram-val">${esc(fmtBytes(p.memBytes, 1))}</span>
-            <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
-          </div>
-        </div>`;
-      })
-      .join('');
+    const q = procsSearchQuery.trim().toLowerCase();
+    const filteredRam = q
+      ? memory.topProcesses.filter(
+          (p) => String(p.name || '').toLowerCase().includes(q) || String(p.pid || '').includes(q)
+        )
+      : memory.topProcesses;
+    if (filteredRam.length === 0) {
+      $('topRamList').innerHTML = `<div class="port-empty">${esc(t('noFilterMatches'))}</div>`;
+    } else {
+      const maxMem = Math.max(1, ...(filteredRam.map((p) => Number(p.memBytes) || 0)));
+      $('topRamList').innerHTML = filteredRam
+        .map((p) => {
+          const barW = Math.min(100, Math.max(3, ((Number(p.memBytes) || 0) / maxMem) * 100));
+          return `
+          <div class="proc-row">
+            <div class="proc-bar-bg ram-bar" style="width: ${barW.toFixed(1)}%"></div>
+            <div class="proc-left">
+              <span class="proc-rank">#${esc(p.rank)}</span>
+              ${renderProcIcon(p.icon, p.name, p.iconKey)}
+              <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
+              <span class="proc-pid">${esc(p.pid)}</span>
+            </div>
+            <div class="proc-right">
+              <span class="proc-sub">${esc(Number(p.memPercent || 0).toFixed(1))}%</span>
+              <span class="proc-primary ram-val">${esc(fmtBytes(p.memBytes, 1))}</span>
+              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
   }
 
   // 7. GPU & Temperatures Card
@@ -1891,12 +2000,13 @@ function renderTelemetry(snap, forceFull = true) {
         .map((d) => {
           const pct = Math.max(0, Math.min(100, Number(d.percent) || 0));
           const valColor = pct <= 15 ? '#fda4af' : pct <= 25 ? '#fcd34d' : '#6ee7b7';
+          const fullBtName = localizedBtDisplayName(d);
           return `
           <div class="proc-row">
             <div class="proc-bar-bg ram-bar" style="width: ${pct}%"></div>
             <div class="proc-left">
               <span class="proc-icon-fallback">${btKindIcon(d.kind)}</span>
-              <span class="proc-name" title="${esc(d.name)}">${esc(d.name)}</span>
+              <span class="proc-name" title="${esc(fullBtName)}">${esc(fullBtName)}</span>
             </div>
             <div class="proc-right">
               <span class="proc-sub">${d.charging ? t('btCharging') : d.hfpShared ? t('btHeadset') : t('btConnected')}</span>
@@ -1964,7 +2074,7 @@ function renderTelemetry(snap, forceFull = true) {
     } else if (snap.network?.interface) {
       $('homeWifiSsid').textContent = `${snap.network.interface} (LAN)`;
     } else {
-      $('homeWifiSsid').textContent = 'Brak sieci';
+      $('homeWifiSsid').textContent = t('wifiNone');
     }
   }
 
@@ -2071,6 +2181,12 @@ if ($('diskUsageBlock')) {
           await tiny.api.call('revealInFinder', { path: p });
         } catch (_) {}
       }
+      return;
+    }
+
+    const parentBtn = ev.target.closest('#btnDiskParent');
+    if (parentBtn && parentBtn.dataset.parentPath) {
+      await triggerDiskUsageScan(parentBtn.dataset.parentPath);
       return;
     }
 
@@ -2316,9 +2432,14 @@ if ($('procsSubnav')) {
   });
 }
 
-if ($('subtabCpu')) $('subtabCpu').addEventListener('click', () => setProcsSub('top-cpu'));
-if ($('subtabRam')) $('subtabRam').addEventListener('click', () => setProcsSub('top-ram'));
-if ($('subtabPorts')) $('subtabPorts').addEventListener('click', () => setProcsSub('dev'));
+if ($('procsFilterInput')) {
+  $('procsFilterInput').addEventListener('input', (ev) => {
+    procsSearchQuery = ev.target.value || '';
+    if (latestTelemetrySnap) {
+      renderTelemetry(latestTelemetrySnap, true);
+    }
+  });
+}
 
 // Home Quick Clean RAM & DNS button
 if ($('btnHomeCleanRam')) {
@@ -2365,14 +2486,26 @@ if ($('btnCleanRamAlt')) {
   });
 }
 
-// One-Click Kill Process / Port Handler (delegated on cardsContainer)
+// One-Click Kill Process / Port & Quick Open Handler (delegated on cardsContainer)
 $('cardsContainer')?.addEventListener('click', async (ev) => {
+  const openPortBtn = ev.target.closest('[data-open-port]');
+  if (openPortBtn) {
+    ev.stopPropagation();
+    const portNum = Number(openPortBtn.dataset.openPort);
+    if (portNum > 0 && portNum <= 65535) {
+      const scheme = portNum === 443 || portNum === 8443 ? 'https' : 'http';
+      tiny.api.call('openExternal', { url: `${scheme}://localhost:${portNum}` }).catch(() => {});
+    }
+    return;
+  }
+
   const btn = ev.target.closest('[data-kill-pid]');
   if (!btn) return;
   ev.stopPropagation();
   const pid = Number(btn.dataset.killPid);
   if (!pid || pid <= 1) return;
   const procName = btn.dataset.killName || '';
+  const portLabel = btn.dataset.killPort || '';
 
   const force = Boolean(ev.altKey);
 
@@ -2391,7 +2524,7 @@ $('cardsContainer')?.addEventListener('click', async (ev) => {
       btn.style.color = '#f43f5e';
       setTimeout(() => {
         btn.style.color = '';
-        btn.title = t('killProcTitle', procName, pid);
+        btn.title = portLabel ? t('killPortTitle', procName, pid, portLabel) : t('killProcTitle', procName, pid);
       }, 3000);
     }
   } catch (_) {
@@ -2400,24 +2533,72 @@ $('cardsContainer')?.addEventListener('click', async (ev) => {
   }
 });
 
-// Speedtest mode selector, button & progress events
+// Speedtest mode selector, button, history & progress events
 let selectedSpeedtestMode = 'standard';
 let lastSpeedtestResult = null;
+const SPEEDTEST_HISTORY_KEY = 'latata_speedtest_history';
+
+function loadSpeedtestHistory() {
+  try {
+    const raw = localStorage.getItem(SPEEDTEST_HISTORY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.slice(0, 5) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveSpeedtestHistoryEntry(entry) {
+  try {
+    const list = loadSpeedtestHistory();
+    list.unshift(entry);
+    localStorage.setItem(SPEEDTEST_HISTORY_KEY, JSON.stringify(list.slice(0, 5)));
+  } catch (_) {}
+}
+
+function renderSpeedtestHistory() {
+  const histEl = $('speedtestHistory');
+  if (!histEl) return;
+  const items = loadSpeedtestHistory();
+  if (items.length === 0) {
+    histEl.hidden = true;
+    histEl.innerHTML = '';
+    return;
+  }
+  histEl.hidden = false;
+  histEl.innerHTML =
+    `<div class="st-hist-header">${esc(t('speedtestHistoryTitle'))}</div>` +
+    items
+      .slice(0, 4)
+      .map((item) => {
+        const upTxt = item.upMbps != null ? `<span class="st-hist-up">↑ ${esc(item.upMbps)}</span>` : '';
+        return `
+        <div class="st-hist-row">
+          <span class="st-hist-time">${esc(item.time || '')}</span>
+          <span>↓ <b>${esc(item.mbps)}</b> Mbps ${upTxt}</span>
+          <span>${esc(item.lat)} ms</span>
+        </div>`;
+      })
+      .join('');
+}
 
 function renderSpeedtestDone(statusEl, res) {
   if (!statusEl || !res) return;
   const peakVal = res.peak || res.mbps;
   const jitStr = res.jit != null ? `±${esc(res.jit)} ms` : '—';
+  const upHtml = res.upMbps != null ? `<span class="st-hist-up">↑ <b>${esc(res.upMbps)} Mbps</b></span>` : `<span class="st-res-peak">Peak: <b>${esc(peakVal)} Mbps</b></span>`;
   statusEl.innerHTML = `
     <div class="st-res-row">
       <span><span class="st-res-speed">↓ ${esc(res.mbps)} Mbps</span> <span class="st-res-mb">(${esc(res.mBps)} MB/s)</span></span>
-      <span class="st-res-peak">Peak: <b>${esc(peakVal)} Mbps</b></span>
+      ${upHtml}
     </div>
     <div class="st-res-row st-res-sub">
       <span>⚡ Ping: <b>${esc(res.lat)} ms</b></span>
       <span>📊 Jitter: <b>${jitStr}</b></span>
     </div>`;
 }
+
+renderSpeedtestHistory();
 
 $('speedtestModes')?.addEventListener('click', (ev) => {
   const pill = ev.target.closest('[data-st-mode]');
@@ -2453,13 +2634,21 @@ tiny.api.on('speedtest-progress', (info) => {
       delete statusEl.dataset.hasResult;
       const mbps = typeof info.downloadMbps === 'number' ? info.downloadMbps.toFixed(1) : '...';
       statusEl.textContent = t('speedtestDownloading', mbps, info.remainingSec);
+    } else if (info.phase === 'upload') {
+      delete statusEl.dataset.hasResult;
+      statusEl.textContent = t('speedtestUploading');
     } else if (info.phase === 'done') {
       const mbps = (Number(info.downloadMbps) || 0).toFixed(1);
       const mBps = (Number(info.downloadMBps) || 0).toFixed(1);
+      const upMbps = typeof info.uploadMbps === 'number' ? info.uploadMbps.toFixed(1) : null;
       const peak = info.peakMbps ? Number(info.peakMbps).toFixed(1) : mbps;
       const lat = info.latencyMs || 0;
       const jit = info.jitterMs != null ? info.jitterMs : null;
-      lastSpeedtestResult = { mbps, mBps, lat, jit, peak };
+      const nowD = new Date();
+      const timeStr = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
+      lastSpeedtestResult = { mbps, mBps, upMbps, lat, jit, peak, time: timeStr };
+      saveSpeedtestHistoryEntry(lastSpeedtestResult);
+      renderSpeedtestHistory();
       statusEl.dataset.hasResult = '1';
       renderSpeedtestDone(statusEl, lastSpeedtestResult);
     } else if (info.phase === 'error') {
@@ -2538,6 +2727,18 @@ function setTooltipsEnabled(enabled) {
   if (!tooltipsEnabled) {
     hideTooltip();
   }
+  if ($('procsFilterInput')) {
+    $('procsFilterInput').placeholder = t('portsFilterPlaceholder');
+  }
+  if ($('btnDismissAlert')) {
+    $('btnDismissAlert').title = t('alertDismissTitle');
+  }
+  if ($('btnDiskParent')) {
+    $('btnDiskParent').textContent = t('diskParentBtn');
+    $('btnDiskParent').title = t('diskParentTitle');
+  }
+  renderSpeedtestHistory();
+
   if (window.tiny?.api) {
     tiny.api.call('setTooltipsState', { enabled: tooltipsEnabled }).catch(() => {});
   }
@@ -3030,7 +3231,7 @@ const TOOLTIP_DICTIONARY = [
     },
   },
   {
-    match: (el) => el.classList.contains('mini-strip-item') && el.querySelector('#stripPortsItem'),
+    match: (el) => el.id === 'stripPortsItem',
     pl: {
       title: '⇄ Porty sieciowe',
       desc: 'Liczba aktywnych portów TCP nasłuchujących połączeń na Twoim Macu.',
@@ -3170,8 +3371,7 @@ document.addEventListener('mouseover', (ev) => {
     target.classList.contains('cards-container') ||
     target.classList.contains('rings-panel') ||
     target.classList.contains('card') ||
-    target.classList.contains('app-shell') ||
-    target.classList.contains('disk-hud-bar')
+    target.classList.contains('app-shell')
   ) {
     return;
   }
@@ -3258,12 +3458,48 @@ if ($('pillAutostart')) {
   });
 }
 
+let smartAlertHideTimer = null;
+
+function hideSmartAlert() {
+  if (smartAlertHideTimer) {
+    clearTimeout(smartAlertHideTimer);
+    smartAlertHideTimer = null;
+  }
+  const banner = $('smartAlertBanner');
+  if (banner) banner.hidden = true;
+}
+
+function showSmartAlert(alert) {
+  const banner = $('smartAlertBanner');
+  if (!banner || !alert || !alert.title) return;
+  const level = alert.level === 'crit' ? 'crit' : alert.level === 'good' ? 'good' : 'warn';
+  banner.className = `smart-alert-banner level-${level}`;
+  if ($('smartAlertTitle')) $('smartAlertTitle').textContent = alert.title;
+  if ($('smartAlertBody')) $('smartAlertBody').textContent = alert.body || '';
+  banner.hidden = false;
+  if (smartAlertHideTimer) clearTimeout(smartAlertHideTimer);
+  if (level !== 'crit') {
+    smartAlertHideTimer = setTimeout(hideSmartAlert, 12000);
+  }
+}
+
+if ($('btnDismissAlert')) {
+  $('btnDismissAlert').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    hideSmartAlert();
+  });
+}
+
 updateTooltipsToggleUI();
 
 async function boot() {
   while (typeof window.tiny === 'undefined' || !window.tiny?.api) {
     await new Promise((r) => setTimeout(r, 25));
   }
+
+  tiny.api.on('smart-alert', (alert) => {
+    showSmartAlert(alert);
+  });
 
   tiny.api.on('window-mode', ({ desktopWidgetMode, compactMode }) => {
     applyWindowModeUI(desktopWidgetMode, compactMode);

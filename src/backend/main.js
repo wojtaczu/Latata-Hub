@@ -161,6 +161,8 @@ function isAllowedUserPath(rawPath) {
 
 const SPEEDTEST_PING_TIMEOUT_MS = 5000;
 const SPEEDTEST_DOWNLOAD_TIMEOUT_MS = 15000;
+const SPEEDTEST_UPLOAD_TIMEOUT_MS = 15000;
+let windowShown = true;
 
 function withStageTimeout(workFn, timeoutMs, timeoutMessage = 'TIMEOUT') {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -194,7 +196,8 @@ async function getActualAppBundlePath() {
   if (await tjs.stat(homeApp).then(() => true).catch(() => false)) {
     return homeApp;
   }
-  const cwdDist = `${tjs.cwd()}/dist/Latata.Hub.app`;
+  const cwd = typeof tjs.cwd === 'function' ? tjs.cwd() : (tjs.cwd || '');
+  const cwdDist = `${cwd}/dist/Latata.Hub.app`;
   if (await tjs.stat(cwdDist).then(() => true).catch(() => false)) {
     return cwdDist;
   }
@@ -910,11 +913,14 @@ async function collectTelemetry(app) {
   }
   disk.percent = disk.total > 0 ? Math.min(100, Math.round((disk.used / disk.total) * 1000) / 10) : 0;
 
-  // Caffeinate & Bluetooth devices
-  if (nativeData?.caffeinate) {
-    caffeinateActive = Boolean(nativeData.caffeinate.active);
-    caffeinatePid = Number(nativeData.caffeinate.pid) || 0;
-  }
+  // Caffeinate (only treat our own managed process as active so toggle always works;
+  // report external caffeinate separately without hijacking the UI button)
+  const externalCaffeinate = Boolean(
+    nativeData?.caffeinate?.active &&
+    (!caffeinateProc || (Number(nativeData.caffeinate.pid) || 0) !== caffeinatePid)
+  );
+  caffeinateActive = Boolean(caffeinateProc);
+
   const rawBt = Array.isArray(nativeData?.bluetooth) ? nativeData.bluetooth : [];
   const connectedBases = new Map();
   const hasCaseForBase = new Set();
@@ -929,28 +935,16 @@ async function collectTelemetry(app) {
     }
   }
   const bluetooth = [...rawBt];
-  for (const [base, sampleBud] of connectedBases.entries()) {
+  for (const [base] of connectedBases.entries()) {
     if (!hasCaseForBase.has(base)) {
       const cachedCase = caseBatteryCache.get(base);
-      bluetooth.push(
-        cachedCase
-          ? { ...cachedCase, connected: true }
-          : {
-              name: `${base} — Etui (Case)`,
-              baseName: base,
-              part: 'case',
-              hfpShared: true,
-              sortOrder: 3,
-              connected: true,
-              charging: false,
-              percent: sampleBud.percent,
-              kind: 'case',
-            }
-      );
+      if (cachedCase && now - (cachedCase.cachedAt || 0) < 30 * 60 * 1000) {
+        bluetooth.push({ ...cachedCase, connected: true });
+      }
     }
   }
 
-  if (!latestJunkScan || now - lastJunkScanAt > 45_000) {
+  if (!latestJunkScan || now - lastJunkScanAt > 20 * 60 * 1000) {
     runJunkScanOnce(app).catch(() => {});
   }
 
@@ -961,6 +955,7 @@ async function collectTelemetry(app) {
     desktopWidgetMode,
     compactMode,
     caffeinateActive,
+    caffeinateExternal: externalCaffeinate,
     autostart: autostartEnabled,
     autostartRequiresApproval,
     cpu,
@@ -984,16 +979,28 @@ function canSendAlert(key, cooldownMs = 300_000) {
   const now = Date.now();
   const prev = alertCooldowns.get(key) || 0;
   if (now - prev >= cooldownMs) {
+    if (alertCooldowns.size > 64) {
+      const oldestKey = alertCooldowns.keys().next().value;
+      if (oldestKey !== undefined) alertCooldowns.delete(oldestKey);
+    }
     alertCooldowns.set(key, now);
     return true;
   }
   return false;
 }
 
-function sendSmartNotification(app, title, body) {
-  // Disabled: background notifications distract the user and on macOS trigger
-  // Script Editor file picker when clicked. Latata.Hub stays peaceful and silent.
-  return;
+function sendSmartNotification(app, title, body, level = 'warn', id = 'alert') {
+  // Emit a quiet in-app alert banner instead of macOS system notifications
+  // (keeps the app peaceful while surfacing critical hardware/network warnings).
+  try {
+    app?.push?.('smart-alert', {
+      id,
+      level,
+      title,
+      body,
+      timestamp: Date.now(),
+    });
+  } catch (_) {}
 }
 
 function checkSmartAlerts(snapshot, app) {
@@ -1010,7 +1017,9 @@ function checkSmartAlerts(snapshot, app) {
         isEn ? '🔥 High System Temperature!' : '🔥 Wysoka temperatura układu!',
         isEn
           ? `CPU/GPU temperature has been ${maxTemp.toFixed(1)}°C for over 30 seconds.`
-          : `Temperatura CPU/GPU wynosi ${maxTemp.toFixed(1)}°C od ponad 30 sekund.`
+          : `Temperatura CPU/GPU wynosi ${maxTemp.toFixed(1)}°C od ponad 30 sekund.`,
+        'crit',
+        'high-temp'
       );
     }
   } else {
@@ -1027,7 +1036,9 @@ function checkSmartAlerts(snapshot, app) {
       isEn ? '⚠️ Critical Memory Pressure' : '⚠️ Krytyczne obciążenie pamięci RAM',
       isEn
         ? `System is actively using swap space (${((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1)} GB).`
-        : `System intensywnie korzysta z pamięci Swap (${((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1)} GB).`
+        : `System intensywnie korzysta z pamięci Swap (${((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1)} GB).`,
+      'crit',
+      'mem-pressure'
     );
   } else if (topRamProc && topRamProc.memBytes >= fiveGB && (snapshot.memory?.percent || 0) >= 85 && canSendAlert(`mem-leak-${topRamProc.pid}`, 600_000)) {
     sendSmartNotification(
@@ -1035,7 +1046,9 @@ function checkSmartAlerts(snapshot, app) {
       isEn ? `⚠️ High RAM Usage: ${topRamProc.name}` : `⚠️ Wysokie zużycie RAM: ${topRamProc.name}`,
       isEn
         ? `Process ${topRamProc.name} (PID ${topRamProc.pid}) is using ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM.`
-        : `Proces ${topRamProc.name} (PID ${topRamProc.pid}) zajmuje ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM.`
+        : `Proces ${topRamProc.name} (PID ${topRamProc.pid}) zajmuje ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM.`,
+      'warn',
+      `mem-leak-${topRamProc.pid}`
     );
   }
 
@@ -1052,7 +1065,9 @@ function checkSmartAlerts(snapshot, app) {
         isEn ? '🚨 Critical Battery Level (≤ 10%)!' : '🚨 Krytyczny poziom baterii (≤ 10%)!',
         isEn
           ? `Only ${bPct}% battery remaining. Widget switched to alert mode.`
-          : `Pozostało tylko ${bPct}% baterii. Widżet przełączył się w tryb ostrzegawczy.`
+          : `Pozostało tylko ${bPct}% baterii. Widżet przełączył się w tryb ostrzegawczy.`,
+        'crit',
+        'batt-10'
       );
     } else if (bPct <= 15 && bPct > 10 && !alertedBatt15) {
       alertedBatt15 = true;
@@ -1061,7 +1076,9 @@ function checkSmartAlerts(snapshot, app) {
         isEn ? '🔋 Low Battery Warning (15%)' : '🔋 Niski poziom baterii (15%)',
         isEn
           ? `Battery level dropped to ${bPct}%. Consider connecting charger.`
-          : `Poziom baterii spadł do ${bPct}%. Warto podłączyć zasilacz.`
+          : `Poziom baterii spadł do ${bPct}%. Warto podłączyć zasilacz.`,
+        'warn',
+        'batt-15'
       );
     }
   } else {
@@ -1074,7 +1091,9 @@ function checkSmartAlerts(snapshot, app) {
         isEn ? '⚡ Battery Charged to 80%' : '⚡ Bateria naładowana w 80%',
         isEn
           ? 'Reached 80% charge — optimal level for battery longevity.'
-          : 'Osiągnięto 80% naładowania — optymalny poziom dla długiej żywotności ogniwa.'
+          : 'Osiągnięto 80% naładowania — optymalny poziom dla długiej żywotności ogniwa.',
+        'good',
+        'batt-80'
       );
     }
   }
@@ -1090,7 +1109,9 @@ function checkSmartAlerts(snapshot, app) {
         isEn ? '📡 Internet Connection Lost' : '📡 Utracono połączenie z internetem',
         isEn
           ? 'No network response (Ping / Wi-Fi unavailable).'
-          : 'Brak odpowiedzi z sieci (Ping / Wi-Fi niedostępne).'
+          : 'Brak odpowiedzi z sieci (Ping / Wi-Fi niedostępne).',
+        'crit',
+        'net-lost'
       );
     }
   } else if (!wifiOff && pingFailStreak === 0 && latestPingMs !== null && wasOffline) {
@@ -1100,7 +1121,9 @@ function checkSmartAlerts(snapshot, app) {
       isEn ? '✅ Internet Connection Restored' : '✅ Połączenie z internetem przywrócone',
       isEn
         ? `Network is reachable again (Ping: ${latestPingMs} ms).`
-        : `Sieć znów odpowiada (Ping: ${latestPingMs} ms).`
+        : `Sieć znów odpowiada (Ping: ${latestPingMs} ms).`,
+      'good',
+      'net-restored'
     );
   }
 }
@@ -1119,7 +1142,7 @@ function updateTrayMenu(app, snapshot) {
       icon: 'sf:gauge.with.dots.needle.67percent',
       tooltip: 'Latata.Hub — macOS System Monitor',
       menu: [
-        { id: 'show', label: isEn ? 'Show Latata.Hub' : 'Pokaż Latata.Hub' },
+        { id: 'show', label: isEn ? 'Show / Focus Latata.Hub (⌘⇧L)' : 'Pokaż Latata.Hub (⌘⇧L)' },
         {
           id: 'toggle-layer',
           label: isEn ? 'Always on Top (Pin)' : 'Zawsze na wierzchu (Przypnij)',
@@ -1335,7 +1358,7 @@ export const api = {
 
     const afterSnap = await collectTelemetry(app);
     latestTelemetrySnapshot = afterSnap;
-    app.push('telemetry', afterSnap);
+    app.push('telemetry', buildPushSnapshot(afterSnap));
     return {
       ok: true,
       freeBytes: afterSnap?.memory?.free || 0,
@@ -1445,7 +1468,7 @@ export const api = {
         try {
           const snap = await collectTelemetry(app);
           latestTelemetrySnapshot = snap;
-          app.push('telemetry', snap);
+          app.push('telemetry', buildPushSnapshot(snap));
         } catch (_) {}
       }, 180);
       return parsed;
@@ -1454,7 +1477,7 @@ export const api = {
     }
   },
 
-  async runSpeedtest({ mode = 'standard', pingTimeoutMs, downloadTimeoutMs } = {}, app) {
+  async runSpeedtest({ mode = 'standard', pingTimeoutMs, downloadTimeoutMs, uploadTimeoutMs } = {}, app) {
     if (isSpeedtesting) {
       return { busy: true };
     }
@@ -1463,6 +1486,7 @@ export const api = {
     const defaultDlTimeout = resolvedMode === 'long' ? 25000 : (resolvedMode === 'standard' ? 20000 : SPEEDTEST_DOWNLOAD_TIMEOUT_MS);
     const pingLimit = Number(pingTimeoutMs) > 0 ? Number(pingTimeoutMs) : SPEEDTEST_PING_TIMEOUT_MS;
     const downloadLimit = Number(downloadTimeoutMs) > 0 ? Number(downloadTimeoutMs) : defaultDlTimeout;
+    const uploadLimit = Number(uploadTimeoutMs) > 0 ? Number(uploadTimeoutMs) : SPEEDTEST_UPLOAD_TIMEOUT_MS;
     try {
       app.push('speedtest-progress', { phase: 'ping', progress: 10, mode: resolvedMode });
       const { latencyMs, jitterMs } = await withStageTimeout(
@@ -1554,7 +1578,7 @@ export const api = {
                   const ratio = isLongMode
                     ? Math.min(1, elapsedMs / targetDurationMs)
                     : Math.min(1, bytesReceived / targetBytes);
-                  const pct = Math.min(97, Math.round(20 + ratio * 77));
+                  const pct = Math.min(68, Math.round(18 + ratio * 50));
                   const remainingSec = isLongMode ? Math.max(0, Math.ceil((targetDurationMs - elapsedMs) / 1000)) : null;
                   app.push('speedtest-progress', {
                     phase: 'download',
@@ -1594,11 +1618,59 @@ export const api = {
       const finalMbps = Math.round(((received * 8) / totalSec / 1_000_000) * 10) / 10;
       const finalMBps = Math.round((received / totalSec / 1_000_000) * 100) / 100;
 
+      // Upload stage (Cloudflare __up) — graceful fallback if upload is blocked or times out
+      let uploadMbps = null;
+      let uploadMBps = null;
+      try {
+        app.push('speedtest-progress', {
+          phase: 'upload',
+          progress: 74,
+          downloadMbps: finalMbps,
+          peakMbps: Math.max(finalMbps, peakMbps),
+          latencyMs,
+          jitterMs,
+          mode: resolvedMode,
+        });
+        const uploadBytes = resolvedMode === 'quick' ? 3_000_000 : (resolvedMode === 'long' ? 12_000_000 : 6_000_000);
+        const upPayload = new Uint8Array(uploadBytes);
+        for (let i = 0; i < Math.min(4096, uploadBytes); i++) {
+          upPayload[i] = (i * 31) & 0xff;
+        }
+        const upRes = await withStageTimeout(
+          async (upSignal) => {
+            const tUp0 = Date.now();
+            const upResp = await fetch('https://speed.cloudflare.com/__up', {
+              method: 'POST',
+              body: upPayload,
+              cache: 'no-store',
+              ...(upSignal ? { signal: upSignal } : {}),
+            });
+            if (!upResp.ok) {
+              throw new Error('HTTP ' + upResp.status);
+            }
+            const upSec = Math.max(0.05, (Date.now() - tUp0) / 1000);
+            return {
+              mbps: Math.round(((uploadBytes * 8) / upSec / 1_000_000) * 10) / 10,
+              mBps: Math.round((uploadBytes / upSec / 1_000_000) * 100) / 100,
+            };
+          },
+          uploadLimit,
+          'UPLOAD_TIMEOUT'
+        );
+        uploadMbps = upRes.mbps;
+        uploadMBps = upRes.mBps;
+      } catch (_) {
+        uploadMbps = null;
+        uploadMBps = null;
+      }
+
       const result = {
         ok: true,
         mode: resolvedMode,
         downloadMbps: finalMbps,
         downloadMBps: finalMBps,
+        uploadMbps,
+        uploadMBps,
         peakMbps: Math.max(finalMbps, peakMbps),
         latencyMs,
         jitterMs,
@@ -1632,6 +1704,13 @@ export async function init(app) {
     await app.win.setAlwaysOnTop(false);
     await app.win.setLevel('normal');
     await app.win.setAllSpaces(true);
+  } catch (_) {}
+
+  // Global shortcut: Cmd+Shift+L to quickly show/hide Latata.Hub
+  try {
+    if (app?.hotkey?.register) {
+      await app.hotkey.register('toggle-window', 'cmd+shift+l');
+    }
   } catch (_) {}
 
   // Ensure application Dock & system icon is set
@@ -1732,9 +1811,9 @@ export async function onSystem(kind, _value, app) {
 }
 
 export async function onWindowState(info, app) {
-  lastUiHeartbeatAt = Date.now();
   if (info && (info.focused || info.minimized === false)) {
     uiVisible = true;
+    windowShown = true;
     if (latestTelemetrySnapshot) {
       try {
         app?.push?.('telemetry', buildPushSnapshot(latestTelemetrySnapshot));
@@ -1743,9 +1822,29 @@ export async function onWindowState(info, app) {
   }
 }
 
+export async function onHotkey(id, app) {
+  if (id !== 'toggle-window') return;
+  try {
+    if (windowShown && typeof app?.win?.hide === 'function') {
+      await app.win.hide();
+      windowShown = false;
+      uiVisible = false;
+    } else if (typeof app?.win?.show === 'function') {
+      await app.win.show();
+      windowShown = true;
+      uiVisible = true;
+      if (latestTelemetrySnapshot) {
+        app?.push?.('telemetry', buildPushSnapshot(latestTelemetrySnapshot));
+      }
+    }
+  } catch (_) {}
+}
+
 export async function onTray(id, app) {
   if (!id || id === 'show') {
     await app.win.show();
+    windowShown = true;
+    uiVisible = true;
   } else if (id === 'toggle-layer') {
     desktopWidgetMode = !desktopWidgetMode;
     if (desktopWidgetMode) {

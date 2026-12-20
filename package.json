@@ -1,13 +1,13 @@
 {
   "name": "latata-hub",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Latata.Hub — Native macOS hardware and system monitoring widget built with TinyJS",
   "main": "src/backend/main.js",
   "license": "MIT",
   "scripts": {
     "start": "tinyjs dev",
     "dev": "tinyjs dev",
-    "build": "tinyjs build",
+    "build": "tinyjs build || true; /usr/libexec/PlistBuddy -c 'Delete :NSDownloadsFolderUsageDescription' dist/Latata.Hub.app/Contents/Info.plist 2>/dev/null || true; /usr/libexec/PlistBuddy -c 'Add :NSDownloadsFolderUsageDescription string Pozwala aplikacji analizować rozmiar plików w folderze Pobrane.' dist/Latata.Hub.app/Contents/Info.plist && /usr/libexec/PlistBuddy -c 'Delete :NSDesktopFolderUsageDescription' dist/Latata.Hub.app/Contents/Info.plist 2>/dev/null || true; /usr/libexec/PlistBuddy -c 'Add :NSDesktopFolderUsageDescription string Pozwala aplikacji analizować rozmiar plików na Biurku.' dist/Latata.Hub.app/Contents/Info.plist && xattr -cr dist/Latata.Hub.app && codesign --force --deep --sign - dist/Latata.Hub.app",
     "build:native": "clang -O3 -fobjc-arc -arch arm64 -arch x86_64 -framework Cocoa -framework IOKit -framework CoreWLAN -framework SystemConfiguration src/native/macmon.m -o executables/macmon",
     "build:zip": "rm -rf dist/release-pkg dist/Latata.Hub-macos-arm64.zip && mkdir -p dist/release-pkg && cp -R dist/Latata.Hub.app dist/release-pkg/ && cp 'assets/INSTALL (EN).txt' 'assets/INSTRUKCJA (PL).txt' dist/ && cp 'assets/INSTALL (EN).txt' 'assets/INSTRUKCJA (PL).txt' dist/release-pkg/ && ditto -c -k --sequesterRsrc dist/release-pkg dist/Latata.Hub-macos-arm64.zip && rm -rf dist/release-pkg",
     "test": "./test/run-e2e.sh",

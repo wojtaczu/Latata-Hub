@@ -117,6 +117,14 @@ static NSArray<NSDictionary *> *extraAppCacheTargets(NSString *home) {
     ];
 }
 
+static BOOL isStaleTempItem(NSString *fullPath, NSTimeInterval maxAgeSeconds) {
+    if (!fullPath || fullPath.length == 0) return NO;
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:fullPath error:nil];
+    NSDate *modDate = attrs[NSFileModificationDate];
+    if (!modDate) return NO;
+    return (-[modDate timeIntervalSinceNow]) >= maxAgeSeconds;
+}
+
 static NSDictionary *scanSystemJunk(void) {
     NSString *home = NSHomeDirectory();
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -212,7 +220,7 @@ static NSDictionary *scanSystemJunk(void) {
         }
     }
 
-    // 5. Temp files ($TMPDIR excluding active tinyjs/tjs sockets)
+    // 5. Temp files ($TMPDIR older than 24h, excluding active tinyjs/tjs/apple items)
     NSString *tmpDir = NSTemporaryDirectory() ?: @"/tmp";
     uint64_t tempBytes = 0;
     int tempCount = 0;
@@ -220,6 +228,7 @@ static NSDictionary *scanSystemJunk(void) {
     for (NSString *item in tmpItems) {
         if ([item hasPrefix:@"."] || [item hasPrefix:@"tinyjs-"] || [item hasPrefix:@"tjs-"] || [item hasPrefix:@"com.apple."]) continue;
         NSString *full = [tmpDir stringByAppendingPathComponent:item];
+        if (!isStaleTempItem(full, 86400.0)) continue;
         uint64_t sz = directorySizeFast(full);
         if (sz > 0) {
             tempBytes += sz;
@@ -334,7 +343,16 @@ static NSDictionary *cleanSystemJunk(NSSet *selectedIds) {
     }
 
     if ([selectedIds containsObject:@"temp"]) {
-        // Safe DNS cache flush (no blind wiping of other running apps' /var/folders/ temp files)
+        // Safely remove stale (>24h) user temp items matching what scanSystemJunk counted
+        NSString *tmpDir = NSTemporaryDirectory() ?: @"/tmp";
+        removedItems += removeDirectoryChildren(tmpDir, ^BOOL(NSString *item) {
+            if ([item hasPrefix:@"."] || [item hasPrefix:@"tinyjs-"] || [item hasPrefix:@"tjs-"] || [item hasPrefix:@"com.apple."]) {
+                return YES;
+            }
+            NSString *full = [tmpDir stringByAppendingPathComponent:item];
+            return !isStaleTempItem(full, 86400.0);
+        });
+        // Flush DNS cache
         NSTask *task = [[NSTask alloc] init];
         task.launchPath = @"/usr/bin/dscacheutil";
         task.arguments = @[@"-flushcache"];
@@ -549,7 +567,7 @@ static NSDictionary *scanDiskUsage(NSString *customPath) {
     }
 
     BOOL isHomeRoot = [rootPath isEqualToString:home];
-    NSString *displayPath = isHomeRoot ? @"~ (Katalog domowy)" : abbreviateTildePath(rootPath, home);
+    NSString *displayPath = isHomeRoot ? @"~" : abbreviateTildePath(rootPath, home);
     NSString *parentPath = @"";
     if (!isHomeRoot && ![rootPath isEqualToString:@"/"] && ![rootPath isEqualToString:@"/Applications"]) {
         parentPath = [rootPath stringByDeletingLastPathComponent];
@@ -895,27 +913,9 @@ int main(int argc, const char * argv[]) {
             }
         }
 
-        struct ifaddrs *ifap = NULL;
-        NSString *primaryIp = @"—";
-        NSString *primaryIf = @"en0";
-        if (getifaddrs(&ifap) == 0) {
-            for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-                if (!ifa->ifa_name || !ifa->ifa_addr) continue;
-                NSString *name = [NSString stringWithUTF8String:ifa->ifa_name];
-                if (ifa->ifa_addr->sa_family == AF_INET && [name hasPrefix:@"en"]) {
-                    char addrBuf[INET_ADDRSTRLEN];
-                    struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
-                    if (inet_ntop(AF_INET, &sin->sin_addr, addrBuf, sizeof(addrBuf))) {
-                        primaryIp = [NSString stringWithUTF8String:addrBuf];
-                        primaryIf = name;
-                    }
-                }
-            }
-            freeifaddrs(ifap);
-        }
-
         NSString *routerIp = @"—";
         NSString *dnsServer = @"—";
+        NSString *scPrimaryIf = nil;
         SCDynamicStoreRef scStore = SCDynamicStoreCreate(NULL, CFSTR("macmon"), NULL, NULL);
         if (scStore) {
             NSDictionary *ipv4State = (__bridge_transfer NSDictionary *)SCDynamicStoreCopyValue(scStore, CFSTR("State:/Network/Global/IPv4"));
@@ -923,6 +923,10 @@ int main(int argc, const char * argv[]) {
                 NSString *rtr = ipv4State[@"Router"];
                 if ([rtr isKindOfClass:[NSString class]] && rtr.length > 0) {
                     routerIp = rtr;
+                }
+                NSString *pIf = ipv4State[@"PrimaryInterface"];
+                if ([pIf isKindOfClass:[NSString class]] && pIf.length > 0) {
+                    scPrimaryIf = pIf;
                 }
             }
             NSDictionary *dnsState = (__bridge_transfer NSDictionary *)SCDynamicStoreCopyValue(scStore, CFSTR("State:/Network/Global/DNS"));
@@ -936,6 +940,38 @@ int main(int argc, const char * argv[]) {
                 }
             }
             CFRelease(scStore);
+        }
+
+        struct ifaddrs *ifap = NULL;
+        NSString *primaryIp = @"—";
+        NSString *primaryIf = scPrimaryIf ?: @"en0";
+        NSString *fallbackIp = nil;
+        NSString *fallbackIf = nil;
+        if (getifaddrs(&ifap) == 0) {
+            for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+                if (!ifa->ifa_name || !ifa->ifa_addr) continue;
+                if (ifa->ifa_addr->sa_family != AF_INET) continue;
+                if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
+                NSString *name = [NSString stringWithUTF8String:ifa->ifa_name];
+                char addrBuf[INET_ADDRSTRLEN];
+                struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+                if (!inet_ntop(AF_INET, &sin->sin_addr, addrBuf, sizeof(addrBuf))) continue;
+                NSString *ipStr = [NSString stringWithUTF8String:addrBuf];
+                if (scPrimaryIf && [name isEqualToString:scPrimaryIf]) {
+                    primaryIp = ipStr;
+                    primaryIf = name;
+                    break;
+                }
+                if ([name hasPrefix:@"en"] && ![ipStr hasPrefix:@"169.254."] && !fallbackIp) {
+                    fallbackIp = ipStr;
+                    fallbackIf = name;
+                }
+            }
+            freeifaddrs(ifap);
+        }
+        if ([primaryIp isEqualToString:@"—"] && fallbackIp) {
+            primaryIp = fallbackIp;
+            primaryIf = fallbackIf;
         }
 
         root[@"network"] = @{
@@ -1397,22 +1433,18 @@ int main(int argc, const char * argv[]) {
                             NSString *partTag = @"single";
                             int sortOrder = 5;
                             if ([partLow containsString:@"left"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Lewa (L)", psName];
                                 kind = @"earbud-left";
                                 partTag = @"left";
                                 sortOrder = 1;
                             } else if ([partLow containsString:@"right"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Prawa (P)", psName];
                                 kind = @"earbud-right";
                                 partTag = @"right";
                                 sortOrder = 2;
                             } else if ([partLow containsString:@"case"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Etui (Case)", psName];
                                 kind = @"case";
                                 partTag = @"case";
                                 sortOrder = 3;
                             } else if ([kind isEqualToString:@"headphones"]) {
-                                displayName = [NSString stringWithFormat:@"%@ (Słuchawki L+P)", psName];
                                 sortOrder = 1;
                             }
 
@@ -1435,145 +1467,89 @@ int main(int argc, const char * argv[]) {
             CFRelease(psBlob);
         }
 
-        // Also scan IORegistry HID devices with BatteryPercent (Magic Mouse, Magic Keyboard, Logitech, AirPods, etc.)
-        io_iterator_t hidIter = 0;
-        if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOService"), &hidIter) == KERN_SUCCESS) {
-            io_object_t serv;
-            while ((serv = IOIteratorNext(hidIter))) {
-                CFTypeRef prodRef = IORegistryEntryCreateCFProperty(serv, CFSTR("Product"), kCFAllocatorDefault, 0);
-                NSString *prodName = (prodRef && CFGetTypeID(prodRef) == CFStringGetTypeID())
-                    ? [NSString stringWithString:(__bridge NSString *)prodRef]
-                    : nil;
-                if (prodRef) CFRelease(prodRef);
+        // Scan targeted HID IORegistry classes with BatteryPercent (instead of matching all IOService nodes)
+        NSArray<NSString *> *hidClasses = @[@"AppleDeviceManagementHIDEventService", @"IOHIDDevice"];
+        for (NSString *hidClass in hidClasses) {
+            io_iterator_t hidIter = 0;
+            if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching([hidClass UTF8String]), &hidIter) == KERN_SUCCESS) {
+                io_object_t serv;
+                while ((serv = IOIteratorNext(hidIter))) {
+                    CFTypeRef prodRef = IORegistryEntryCreateCFProperty(serv, CFSTR("Product"), kCFAllocatorDefault, 0);
+                    NSString *prodName = (prodRef && CFGetTypeID(prodRef) == CFStringGetTypeID())
+                        ? [NSString stringWithString:(__bridge NSString *)prodRef]
+                        : nil;
+                    if (prodRef) CFRelease(prodRef);
 
-                if (prodName && prodName.length > 0) {
-                    // Check for multi-battery HID properties (BatteryPercentLeft, BatteryPercentRight, BatteryPercentCase, BatteryPercent)
-                    NSDictionary *partProps = @{
-                        @"Left": @"BatteryPercentLeft",
-                        @"Right": @"BatteryPercentRight",
-                        @"Case": @"BatteryPercentCase",
-                        @"Single": @"BatteryPercent"
-                    };
-                    for (NSString *pKey in @[@"Left", @"Right", @"Case", @"Single"]) {
-                        NSString *propName = partProps[pKey];
-                        CFTypeRef bpRef = IORegistryEntryCreateCFProperty(serv, (__bridge CFStringRef)propName, kCFAllocatorDefault, 0);
-                        if (!bpRef) continue;
-                        int pct = 0;
-                        if (CFGetTypeID(bpRef) == CFNumberGetTypeID()) {
-                            CFNumberGetValue((CFNumberRef)bpRef, kCFNumberIntType, &pct);
-                        }
-                        CFRelease(bpRef);
-                        if (pct > 0 && pct <= 100) {
-                            NSString *dedupKey = [NSString stringWithFormat:@"%@::%@", prodName, pKey];
-                            if ([pKey isEqualToString:@"Single"] && [seenBtBaseNames containsObject:prodName]) continue;
-                            if ([seenBtPartKeys containsObject:dedupKey]) continue;
-                            [seenBtPartKeys addObject:dedupKey];
-                            [seenBtBaseNames addObject:prodName];
-
-                            NSString *low = [prodName lowercaseString];
-                            NSString *kind = @"device";
-                            if ([low containsString:@"mouse"] || [low containsString:@"mysz"]) kind = @"mouse";
-                            else if ([low containsString:@"keyb"] || [low containsString:@"klaw"]) kind = @"keyboard";
-                            else if ([low containsString:@"trackpad"] || [low containsString:@"gładzik"]) kind = @"trackpad";
-                            else if ([low containsString:@"airpods"] || [low containsString:@"head"] || [low containsString:@"soundcore"] || [low containsString:@"buds"] || [low containsString:@"beats"] || [low containsString:@"sony"]) kind = @"headphones";
-
-                            NSString *displayName = prodName;
-                            NSString *partTag = @"single";
-                            int sortOrder = 5;
-                            if ([pKey isEqualToString:@"Left"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Lewa (L)", prodName];
-                                kind = @"earbud-left";
-                                partTag = @"left";
-                                sortOrder = 1;
-                            } else if ([pKey isEqualToString:@"Right"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Prawa (P)", prodName];
-                                kind = @"earbud-right";
-                                partTag = @"right";
-                                sortOrder = 2;
-                            } else if ([pKey isEqualToString:@"Case"]) {
-                                displayName = [NSString stringWithFormat:@"%@ — Etui (Case)", prodName];
-                                kind = @"case";
-                                partTag = @"case";
-                                sortOrder = 3;
+                    if (prodName && prodName.length > 0) {
+                        NSDictionary *partProps = @{
+                            @"Left": @"BatteryPercentLeft",
+                            @"Right": @"BatteryPercentRight",
+                            @"Case": @"BatteryPercentCase",
+                            @"Single": @"BatteryPercent"
+                        };
+                        for (NSString *pKey in @[@"Left", @"Right", @"Case", @"Single"]) {
+                            NSString *propName = partProps[pKey];
+                            CFTypeRef bpRef = IORegistryEntryCreateCFProperty(serv, (__bridge CFStringRef)propName, kCFAllocatorDefault, 0);
+                            if (!bpRef) continue;
+                            int pct = 0;
+                            if (CFGetTypeID(bpRef) == CFNumberGetTypeID()) {
+                                CFNumberGetValue((CFNumberRef)bpRef, kCFNumberIntType, &pct);
                             }
+                            CFRelease(bpRef);
+                            if (pct > 0 && pct <= 100) {
+                                NSString *dedupKey = [NSString stringWithFormat:@"%@::%@", prodName, pKey];
+                                if ([pKey isEqualToString:@"Single"] && [seenBtBaseNames containsObject:prodName]) continue;
+                                if ([seenBtPartKeys containsObject:dedupKey]) continue;
+                                [seenBtPartKeys addObject:dedupKey];
+                                [seenBtBaseNames addObject:prodName];
 
-                            [btDevices addObject:@{
-                                @"name": displayName,
-                                @"baseName": prodName,
-                                @"part": partTag,
-                                @"sortOrder": @(sortOrder),
-                                @"connected": @(YES),
-                                @"charging": @(NO),
-                                @"percent": @(pct),
-                                @"kind": kind
-                            }];
+                                NSString *low = [prodName lowercaseString];
+                                NSString *kind = @"device";
+                                if ([low containsString:@"mouse"] || [low containsString:@"mysz"]) kind = @"mouse";
+                                else if ([low containsString:@"keyb"] || [low containsString:@"klaw"]) kind = @"keyboard";
+                                else if ([low containsString:@"trackpad"] || [low containsString:@"gładzik"]) kind = @"trackpad";
+                                else if ([low containsString:@"airpods"] || [low containsString:@"head"] || [low containsString:@"soundcore"] || [low containsString:@"buds"] || [low containsString:@"beats"] || [low containsString:@"sony"]) kind = @"headphones";
+
+                                NSString *displayName = prodName;
+                                NSString *partTag = @"single";
+                                int sortOrder = 5;
+                                if ([pKey isEqualToString:@"Left"]) {
+                                    kind = @"earbud-left";
+                                    partTag = @"left";
+                                    sortOrder = 1;
+                                } else if ([pKey isEqualToString:@"Right"]) {
+                                    kind = @"earbud-right";
+                                    partTag = @"right";
+                                    sortOrder = 2;
+                                } else if ([pKey isEqualToString:@"Case"]) {
+                                    kind = @"case";
+                                    partTag = @"case";
+                                    sortOrder = 3;
+                                }
+
+                                [btDevices addObject:@{
+                                    @"name": displayName,
+                                    @"baseName": prodName,
+                                    @"part": partTag,
+                                    @"sortOrder": @(sortOrder),
+                                    @"connected": @(YES),
+                                    @"charging": @(NO),
+                                    @"percent": @(pct),
+                                    @"kind": kind
+                                }];
+                            }
                         }
                     }
+                    IOObjectRelease(serv);
                 }
-                IOObjectRelease(serv);
+                IOObjectRelease(hidIter);
             }
-            IOObjectRelease(hidIter);
         }
 
         [btDevices sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             return [a[@"sortOrder"] compare:b[@"sortOrder"]];
         }];
-
-        // If a connected Bluetooth headset only reports a single HFP battery ("part": "single")
-        // without separate Left/Right entries, emit Left (L) and Right (P) earbud entries
-        // so both earbuds are represented in the battery rings.
-        NSMutableSet *multiPartHeadsets = [NSMutableSet set];
-        for (NSDictionary *d in btDevices) {
-            NSString *p = d[@"part"];
-            if ([p isEqualToString:@"left"] || [p isEqualToString:@"right"] || [p isEqualToString:@"case"]) {
-                if (d[@"baseName"]) [multiPartHeadsets addObject:d[@"baseName"]];
-            }
-        }
-
-        NSMutableArray *expandedBtDevices = [NSMutableArray array];
-        for (NSDictionary *d in btDevices) {
-            NSString *base = d[@"baseName"] ?: d[@"name"];
-            if ([d[@"kind"] isEqualToString:@"headphones"] &&
-                [d[@"part"] isEqualToString:@"single"] &&
-                ![multiPartHeadsets containsObject:base]) {
-                [expandedBtDevices addObject:@{
-                    @"name": [NSString stringWithFormat:@"%@ — Lewa (L)", base],
-                    @"baseName": base,
-                    @"part": @"left",
-                    @"hfpShared": @(YES),
-                    @"sortOrder": @(1),
-                    @"connected": d[@"connected"],
-                    @"charging": d[@"charging"],
-                    @"percent": d[@"percent"],
-                    @"kind": @"earbud-left"
-                }];
-                [expandedBtDevices addObject:@{
-                    @"name": [NSString stringWithFormat:@"%@ — Prawa (P)", base],
-                    @"baseName": base,
-                    @"part": @"right",
-                    @"hfpShared": @(YES),
-                    @"sortOrder": @(2),
-                    @"connected": d[@"connected"],
-                    @"charging": d[@"charging"],
-                    @"percent": d[@"percent"],
-                    @"kind": @"earbud-right"
-                }];
-                [expandedBtDevices addObject:@{
-                    @"name": [NSString stringWithFormat:@"%@ — Etui (Case)", base],
-                    @"baseName": base,
-                    @"part": @"case",
-                    @"hfpShared": @(YES),
-                    @"sortOrder": @(3),
-                    @"connected": d[@"connected"],
-                    @"charging": d[@"charging"],
-                    @"percent": d[@"percent"],
-                    @"kind": @"case"
-                }];
-            } else {
-                [expandedBtDevices addObject:d];
-            }
-        }
-        root[@"bluetooth"] = expandedBtDevices;
+        root[@"bluetooth"] = btDevices;
 
         NSData *jsonData = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
         if (jsonData) {
