@@ -13,13 +13,8 @@
       <div class="titlebar-left">
         <span class="live-dot" id="liveDot" title="Połączono z backendem txiki.js"></span>
         <span class="app-title">Latata<span class="accent">.Hub</span></span>
-        <button class="lang-toggle-btn" id="btnToggleLang" type="button" data-tiny-nodrag title="Przełącz język na angielski (Switch to English)">🇬🇧 EN</button>
       </div>
       <div class="titlebar-actions" data-tiny-nodrag>
-        <button class="icon-btn tooltip-toggle-btn active" id="btnToggleTooltips" type="button" title="Wskazówki (Tooltipy): Włączone (kliknij, aby wyłączyć)">
-          <span class="tooltip-bulb-icon" id="tooltipToggleIcon">💡</span>
-          <span class="tooltip-toggle-text" id="tooltipToggleText">ON</span>
-        </button>
         <button class="icon-btn icon-only" id="btnCaffeinate" type="button" title="Tryb Caffeinate: blokuj usypianie ekranu i Maca (Wył.)">
           <span id="caffeinateIcon">☕</span>
         </button>
@@ -32,8 +27,94 @@
         <button class="icon-btn" id="btnCompact" type="button" title="Dopasowany rozmiar (356×548) / Pełna kolumna (356×760)">
           <span id="compactLabel">Rozwiń</span>
         </button>
+        <button class="icon-btn icon-only" id="btnIncidents" type="button" title="Historia incydentów (24h)">
+          <span>🕘</span><span class="inc-badge" id="incidentsBadge" hidden>0</span>
+        </button>
+        <button class="icon-btn icon-only" id="btnSettings" type="button" title="Ustawienia i preferencje">
+          <span>⚙️</span>
+        </button>
       </div>
     </header>
+
+    <!-- Collapsible 24h Incident Log Drawer -->
+    <section class="settings-drawer incidents-drawer" id="incidentsDrawer" hidden data-tiny-nodrag>
+      <div class="settings-header">
+        <span class="settings-title" id="incidentsTitle">🕘 Historia incydentów (24h)</span>
+        <div class="incidents-head-actions">
+          <button class="icon-btn" id="btnClearIncidents" type="button" title="Wyczyść historię zdarzeń">Wyczyść</button>
+          <button class="smart-alert-close" id="btnCloseIncidents" type="button" title="Zamknij historię">✕</button>
+        </div>
+      </div>
+      <div class="incidents-list" id="incidentsList"></div>
+    </section>
+
+    <!-- Collapsible Settings Drawer (keeps main header & Home calm) -->
+    <section class="settings-drawer" id="settingsDrawer" hidden data-tiny-nodrag>
+      <div class="settings-header">
+        <span class="settings-title" id="settingsTitle">⚙️ Ustawienia</span>
+        <button class="smart-alert-close" id="btnCloseSettings" type="button" title="Zamknij ustawienia">✕</button>
+      </div>
+      <div class="settings-grid">
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetLang">Język / Language</span>
+          <button class="lang-toggle-btn" id="btnToggleLang" type="button" title="Przełącz język na angielski (Switch to English)">🇬🇧 EN</button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetTooltips">Podpowiedzi (Tooltipy)</span>
+          <button class="icon-btn tooltip-toggle-btn active" id="btnToggleTooltips" type="button" title="Wskazówki (Tooltipy): Włączone (kliknij, aby wyłączyć)">
+            <span class="tooltip-bulb-icon" id="tooltipToggleIcon">💡</span>
+            <span class="tooltip-toggle-text" id="tooltipToggleText">ON</span>
+          </button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetAutostart">Start przy logowaniu</span>
+          <div class="home-sys-pill settings-pill" id="pillAutostart" title="Uruchamiaj automatycznie przy starcie systemu macOS (Launch at Login)">
+            <span class="sys-dot" id="dotAutostart"></span>
+            <span class="sys-label" id="labelAutostart">Auto:</span>
+            <strong class="sys-val" id="valAutostart">Wył.</strong>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetThermalProfile">Profil alertów temp.</span>
+          <div class="settings-seg" id="thermalProfileSeg">
+            <button type="button" class="st-mode-pill" data-thermal-profile="quiet" title="Cichy (próg 92°C — np. MacBook Air)">92°</button>
+            <button type="button" class="st-mode-pill active" data-thermal-profile="standard" title="Standard (próg 85°C)">85°</button>
+            <button type="button" class="st-mode-pill" data-thermal-profile="aggressive" title="Wczesny (próg 80°C)">80°</button>
+          </div>
+        </div>
+        <label class="settings-row settings-check-row">
+          <span class="settings-label" id="lblSetBatt80">Alert ładowania 80%</span>
+          <input type="checkbox" id="chkAlertBatt80" checked />
+        </label>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetTrayMode">Pasek menu (Tray)</span>
+          <div class="settings-seg" id="trayModeSeg">
+            <button type="button" class="st-mode-pill active" data-tray-mode="cpu-ram" title="Pokaż CPU i RAM">CPU·RAM</button>
+            <button type="button" class="st-mode-pill" data-tray-mode="cpu-temp" title="Pokaż CPU i Temperaturę">CPU·°C</button>
+            <button type="button" class="st-mode-pill" data-tray-mode="icon-only" title="Tylko ikona">Ikona</button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-shortcuts-hint" id="settingsShortcutsHint">
+        ⌘1–6 zakładki • ⌘F filtr • Esc zamknij
+      </div>
+      <div class="home-support-card" id="homeSupportCard">
+        <div class="home-support-header">
+          <span class="home-support-heart">☕</span>
+          <span class="home-support-text" id="homeSupportText">Podoba Ci się Latata.Hub? Wesprzyj twórcę!</span>
+        </div>
+        <div class="home-support-links">
+          <a class="home-support-btn paypal-btn" id="btnSupportPaypal" href="https://paypal.me/wojtaczu" target="_blank" title="Postaw kawę przez PayPal.Me (paypal.me/wojtaczu)">
+            <span class="support-icon">🅿️</span>
+            <span id="supportPaypalLabel">PayPal.Me</span>
+          </a>
+          <a class="home-support-btn linkedin-btn" id="btnSupportLinkedin" href="https://www.linkedin.com/in/wlatacz" target="_blank" title="Profil autora na LinkedIn (Wojciech Łatacz)">
+            <span class="support-icon">💼</span>
+            <span>LinkedIn</span>
+          </a>
+        </div>
+      </div>
+    </section>
 
     <!-- Main Navigation Tab Bar (Variant A) -->
     <nav class="nav-tab-bar" id="mainTabBar" data-tiny-nodrag>
@@ -60,8 +141,18 @@
     <!-- Quiet In-App Smart Alert Banner -->
     <div class="smart-alert-banner" id="smartAlertBanner" hidden data-tiny-nodrag>
       <div class="smart-alert-content">
-        <strong class="smart-alert-title" id="smartAlertTitle"></strong>
+        <div class="smart-alert-head">
+          <span class="smart-alert-live-badge" id="smartAlertLiveBadge" hidden>
+            <span class="smart-alert-live-dot"></span>LIVE
+          </span>
+          <strong class="smart-alert-title" id="smartAlertTitle"></strong>
+          <span class="smart-alert-time" id="smartAlertTime" hidden></span>
+        </div>
         <span class="smart-alert-body" id="smartAlertBody"></span>
+        <div class="smart-alert-footer" id="smartAlertFooter" hidden>
+          <span class="smart-alert-culprit" id="smartAlertCulprit" hidden></span>
+          <button class="smart-alert-action" id="btnSmartAlertAction" type="button" hidden></button>
+        </div>
       </div>
       <button class="smart-alert-close" id="btnDismissAlert" type="button" title="Zamknij alert">✕</button>
     </div>
@@ -247,11 +338,6 @@
           <span class="strip-val" id="stripPing">--</span>
         </div>
         <div class="mini-strip-sep"></div>
-        <div class="mini-strip-item" data-jump="power" title="Stan baterii (kliknij, aby otworzyć sensory)">
-          <span class="strip-icon batt" id="stripBattIcon">⚡</span>
-          <span class="strip-val" id="stripBatt">--%</span>
-        </div>
-        <div class="mini-strip-sep"></div>
         <div class="mini-strip-item" data-jump="disk" id="stripDiskItem" title="Pojemność dysku SSD/HDD i System Cleaner (kliknij, aby otworzyć)">
           <span class="strip-muted">Dysk</span>
           <span class="strip-val" id="stripDisk">--/-- GB</span>
@@ -279,10 +365,6 @@
             <span class="meta-label">Sieć:</span>
             <strong id="homeWifiSsid">--</strong>
           </div>
-          <button class="home-meta-item home-meta-btn" id="btnHomeToggleTooltips" type="button" title="Wskazówki (Tooltipy) — kliknij, aby włączyć lub wyłączyć">
-            <span class="meta-label">Tooltipy:</span>
-            <strong id="homeTooltipsStatus">Wł.</strong>
-          </button>
         </div>
 
         <div class="home-chips-grid">
@@ -319,16 +401,11 @@
             <span class="sys-label">Docker:</span>
             <strong class="sys-val" id="homeDockerVal">Wył.</strong>
           </div>
-          <div class="home-sys-pill" id="pillAutostart" title="Uruchamiaj automatycznie przy starcie systemu macOS (Launch at Login)">
-            <span class="sys-dot" id="dotAutostart"></span>
-            <span class="sys-label" id="labelAutostart">Auto:</span>
-            <strong class="sys-val" id="valAutostart">Wył.</strong>
-          </div>
         </div>
 
         <div class="home-actions-bar">
-          <button class="home-action-btn" id="btnHomeCleanRam" type="button" title="Odświeżenie pamięci podręcznej DNS (dscacheutil) i aktualizacja stanu pamięci RAM">
-            <span id="homeCleanRamLabel">🧹 Odśwież RAM i DNS</span>
+          <button class="home-action-btn" id="btnHomeCleanRam" type="button" title="Odświeża pamięć podręczną DNS (dscacheutil) i aktualizuje statystyki pamięci RAM">
+            <span id="homeCleanRamLabel">🌐 Odśwież DNS</span>
           </button>
           <button class="home-action-btn" id="btnHomeProcs" type="button" data-jump="top-cpu" title="Przejdź do pełnej listy procesów CPU i RAM">
             ⚡ Procesy
@@ -336,24 +413,6 @@
           <button class="home-action-btn" id="btnHomeCleaner" type="button" data-jump="cleaner" title="Przejdź do Smart Cleanera">
             🔍 Smart Cleaner
           </button>
-        </div>
-
-        <!-- Creator Support & Coffee Card -->
-        <div class="home-support-card" id="homeSupportCard">
-          <div class="home-support-header">
-            <span class="home-support-heart">☕</span>
-            <span class="home-support-text" id="homeSupportText">Podoba Ci się Latata.Hub? Wesprzyj twórcę!</span>
-          </div>
-          <div class="home-support-links">
-            <a class="home-support-btn paypal-btn" id="btnSupportPaypal" href="https://paypal.me/wojtaczu" target="_blank" title="Postaw kawę przez PayPal.Me (paypal.me/wojtaczu)">
-              <span class="support-icon">🅿️</span>
-              <span id="supportPaypalLabel">PayPal.Me</span>
-            </a>
-            <a class="home-support-btn linkedin-btn" id="btnSupportLinkedin" href="https://www.linkedin.com/in/wlatacz" target="_blank" title="Profil autora na LinkedIn (Wojciech Łatacz)">
-              <span class="support-icon">💼</span>
-              <span>LinkedIn</span>
-            </a>
-          </div>
         </div>
       </div>
     </section>
@@ -444,14 +503,14 @@
           <div class="seg-bar seg-comp" id="segComp" style="width: 15%" title="Skompresowana"></div>
         </div>
         <div class="seg-legend">
-          <span><i class="leg-dot seg-app"></i> App: <b id="ramAppVal">0 GB</b></span>
-          <span><i class="leg-dot seg-wired"></i> Sys: <b id="ramWiredVal">0 GB</b></span>
-          <span><i class="leg-dot seg-comp"></i> Komp: <b id="ramCompVal">0 GB</b></span>
+          <span><i class="leg-dot seg-app"></i> <span id="lblRamLegendApp">App:</span> <b id="ramAppVal">0 GB</b></span>
+          <span><i class="leg-dot seg-wired"></i> <span id="lblRamLegendSys">Sys:</span> <b id="ramWiredVal">0 GB</b></span>
+          <span><i class="leg-dot seg-comp"></i> <span id="lblRamLegendComp">Komp:</span> <b id="ramCompVal">0 GB</b></span>
         </div>
 
         <div class="quick-action-bar">
-          <span class="quick-action-status" id="ramCleanStatus">Optymalizacja pamięci podręcznej i DNS</span>
-          <button class="action-btn emerald-btn" id="btnCleanRam" type="button" title="Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież bufory RAM">🧹 Wyczyść RAM i DNS</button>
+          <span class="quick-action-status" id="ramCleanStatus">Odświeżanie pamięci podręcznej DNS (macOS sam zarządza RAM)</span>
+          <button class="action-btn emerald-btn" id="btnCleanRam" type="button" title="Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież podgląd RAM">🌐 Odśwież DNS</button>
         </div>
 
         <div class="top-procs-block">
@@ -615,6 +674,7 @@
           <div class="temp-chip">
             <span class="t-name">SoC Max Die</span>
             <span class="t-val" id="tempSoc">--°C</span>
+            <span class="t-peak-sub" id="tempSocPeak" hidden></span>
           </div>
           <div class="temp-chip">
             <span class="t-name">Dysk SSD</span>
@@ -665,6 +725,14 @@
             <span class="m-label">Napięcie/Prąd</span>
             <span class="m-val" id="battVoltAmp">--V / --A</span>
           </div>
+        </div>
+
+        <div class="top-procs-block" id="powerDrainBlock">
+          <div class="top-procs-header">
+            <span id="powerDrainHeaderLabel">⚡ Top obciążenie energii (CPU)</span>
+            <span class="top-procs-cols" id="powerDrainCols">Akcja • % CPU</span>
+          </div>
+          <div class="top-procs-list" id="powerDrainList"></div>
         </div>
 
         <div class="top-procs-block" id="btDevicesBlock">
@@ -766,8 +834,8 @@
           <div class="top-procs-list" id="junkCategoriesList"></div>
 
           <div class="quick-action-bar" style="margin-top: 4px;">
-            <span class="quick-action-status" id="cleanerDnsStatus">Szybkie czyszczenie pamięci podręcznej DNS i buforów</span>
-            <button class="action-btn emerald-btn" id="btnCleanRamAlt" type="button" title="Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież bufory RAM">🧹 Wyczyść RAM i DNS</button>
+            <span class="quick-action-status" id="cleanerDnsStatus">Szybkie odświeżenie pamięci podręcznej DNS (dscacheutil)</span>
+            <button class="action-btn emerald-btn" id="btnCleanRamAlt" type="button" title="Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież podgląd RAM">🌐 Odśwież DNS</button>
           </div>
         </div>
       </article>

@@ -355,7 +355,7 @@ async function runConfigAndIntegrityTest() {
   assert(tinyConfig.name === 'latata-hub', `tinyjs.json name is 'latata-hub' (${tinyConfig.name})`);
   assert(tinyConfig.title === 'Latata.Hub', `tinyjs.json title is 'Latata.Hub' (${tinyConfig.title})`);
   assert(tinyConfig.id === 'app.tinyjs.latata.hub', `tinyjs.json id is 'app.tinyjs.latata.hub' (${tinyConfig.id})`);
-  assert(tinyConfig.version === '1.5.0', `tinyjs.json version is '1.5.0' (${tinyConfig.version})`);
+  assert(tinyConfig.version === '1.6.0', `tinyjs.json version is '1.6.0' (${tinyConfig.version})`);
   assert(tinyConfig.windowPlacement === true, 'tinyjs.json enables windowPlacement persistence');
   assert(typeof tinyConfig.permissions?.downloads === 'string' && tinyConfig.permissions.downloads.length > 0, 'tinyjs.json declares permissions.downloads');
   assert(typeof tinyConfig.permissions?.desktop === 'string' && tinyConfig.permissions.desktop.length > 0, 'tinyjs.json declares permissions.desktop');
@@ -379,6 +379,18 @@ async function runConfigAndIntegrityTest() {
   assert(htmlText.includes('id="speedtestHistory"'), 'index.html includes #speedtestHistory recent results list');
   assert(htmlText.includes('id="procsFilterInput"'), 'index.html includes #procsFilterInput quick filter');
   assert(htmlText.includes('id="smartAlertBanner"'), 'index.html includes #smartAlertBanner in-app alert banner');
+  assert(htmlText.includes('id="btnSettings"'), 'index.html includes #btnSettings drawer trigger');
+  assert(htmlText.includes('id="settingsDrawer"'), 'index.html includes #settingsDrawer collapsible panel');
+  assert(htmlText.includes('id="thermalProfileSeg"'), 'index.html includes #thermalProfileSeg selector');
+  assert(htmlText.includes('id="chkAlertBatt80"'), 'index.html includes #chkAlertBatt80 toggle');
+  assert(htmlText.includes('id="btnIncidents"'), 'index.html includes #btnIncidents 24h log trigger');
+  assert(htmlText.includes('id="incidentsDrawer"'), 'index.html includes #incidentsDrawer panel');
+  assert(htmlText.includes('id="trayModeSeg"'), 'index.html includes #trayModeSeg tray mode selector');
+  assert(htmlText.includes('id="tempSocPeak"'), 'index.html includes #tempSocPeak daily peak readout');
+  assert(htmlText.includes('id="powerDrainList"'), 'index.html includes #powerDrainList energy draw block');
+  assert(htmlText.includes('id="smartAlertLiveBadge"'), 'index.html includes #smartAlertLiveBadge live indicator');
+  assert(htmlText.includes('id="smartAlertCulprit"'), 'index.html includes #smartAlertCulprit culprit label');
+  assert(htmlText.includes('id="btnSmartAlertAction"'), 'index.html includes #btnSmartAlertAction action button');
   assert(htmlText.includes('id="btnDiskParent"'), 'index.html includes #btnDiskParent up-one-folder button');
   assert(htmlText.includes('id="wifiSsidVal"'), 'index.html includes #wifiSsidVal network name readout');
 
@@ -424,6 +436,140 @@ async function runConfigAndIntegrityTest() {
   }
 }
 
+async function runSmartAlertsLifecycleTest() {
+  console.log('\n[E2E Suite 4: Live Smart Alerts Lifecycle, Hysteresis & Culprit Tracking]');
+  const mainMod = await import('../src/backend/main.js');
+  assert(typeof mainMod.checkSmartAlerts === 'function', 'main.js exports checkSmartAlerts');
+  assert(typeof mainMod.resetSmartAlertsState === 'function', 'main.js exports resetSmartAlertsState');
+  assert(typeof mainMod.api.dismissAlert === 'function', 'api.dismissAlert is exported function');
+
+  const events = [];
+  const mockAlertApp = {
+    push: (channel, payload) => {
+      events.push({ channel, payload });
+    },
+  };
+
+  const makeSnap = ({
+    ts,
+    maxDie = 55,
+    cpuTemp = 50,
+    gpuTemp = 45,
+    topCpuName = 'ffmpeg',
+    topCpuPct = 240,
+    pressure = 1,
+    ramPct = 55,
+    battPct = 80,
+    charging = true,
+  }) => ({
+    timestamp: ts,
+    temps: { cpu: cpuTemp, gpu: gpuTemp, maxDie, soc: maxDie, thermalState: 0 },
+    gpu: { deviceUtilization: 20 },
+    cpu: {
+      totalPercent: 60,
+      topProcesses: [{ rank: 1, pid: 4242, name: topCpuName, cpuPercent: topCpuPct, memBytes: 500e6 }],
+    },
+    memory: {
+      percent: ramPct,
+      swapUsed: pressure >= 4 ? 3.2e9 : 0,
+      pressureLevel: pressure,
+      topProcesses: [{ rank: 1, pid: 5151, name: 'Chrome Helper', memBytes: 4.5 * (1024 ** 3), cpuPercent: 12 }],
+    },
+    battery: { percent: battPct, charging, plugged: charging },
+    wifi: { bars: 4 },
+    network: { ip: '192.168.1.10' },
+  });
+
+  // 1. High temp triggers only after 30s real elapsed time, includes culprit + sensor + live duration
+  mainMod.resetSmartAlertsState();
+  const t0 = 1_700_000_000_000;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0, maxDie: 91.2 }), mockAlertApp);
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 25_000, maxDie: 92.4 }), mockAlertApp);
+  assert(events.length === 0, 'Thermal alert does not fire before 30s elapsed');
+
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 30_000, maxDie: 93.8 }), mockAlertApp);
+  const firstAlert = events[events.length - 1]?.payload;
+  assert(firstAlert?.id === 'high-temp' && firstAlert?.status === 'active' && firstAlert?.level === 'crit', 'Thermal alert activates as LIVE crit after 30s');
+  assert(firstAlert?.culprit?.name === 'ffmpeg' && String(firstAlert?.culprit?.metric).includes('240%'), 'Thermal alert identifies top CPU culprit process');
+  assert(firstAlert?.action?.tab === 'top-cpu', 'Thermal alert provides Processes action target');
+  assert(String(firstAlert?.body).includes('93.8°C') && String(firstAlert?.body).includes('SoC Max Die'), 'Thermal alert reports live temperature and sensor');
+
+  // 2. Hysteresis band (80°C) keeps alert active without flickering and updates live temp + peak
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 40_000, maxDie: 80.5 }), mockAlertApp);
+  const hystAlert = events[events.length - 1]?.payload;
+  assert(hystAlert?.status === 'active' && String(hystAlert?.body).includes('80.5°C') && String(hystAlert?.body).includes('93.8°C'), 'Thermal alert stays live in hysteresis band with updated current and peak temps');
+
+  // 3. Cooling below 78°C switches to cooling state immediately, then auto-resolves after 15s
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 45_000, maxDie: 62.4 }), mockAlertApp);
+  const coolAlert = events[events.length - 1]?.payload;
+  assert(coolAlert?.status === 'active' && coolAlert?.level === 'warn' && String(coolAlert?.body).includes('62.4°C'), 'Thermal alert immediately reflects cooling down (no 93.8°C vs 62.4°C contradiction)');
+
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 60_000, maxDie: 59.9 }), mockAlertApp);
+  const resolvedAlert = events[events.length - 1]?.payload;
+  assert(resolvedAlert?.id === 'high-temp' && resolvedAlert?.status === 'resolved' && resolvedAlert?.level === 'good', 'Thermal alert auto-resolves to good status after 15s below 78°C');
+  assert(typeof resolvedAlert?.autoHideMs === 'number' && resolvedAlert.autoHideMs > 0, 'Resolved thermal alert includes autoHideMs so banner disappears automatically');
+
+  // 4. Dismiss snoozes active episode, and severe escalation (>= 95°C & +6°C) wakes it back up
+  events.length = 0;
+  const t1 = t0 + 200_000;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t1, maxDie: 87.0 }), mockAlertApp);
+  mainMod.checkSmartAlerts(makeSnap({ ts: t1 + 31_000, maxDie: 88.0 }), mockAlertApp);
+  assert(events.some((e) => e.channel === 'smart-alert' && e.payload?.id === 'high-temp'), 'Second thermal episode activates normally');
+  events.length = 0;
+  await mainMod.api.dismissAlert({ id: 'high-temp' }, mockAlertApp);
+  assert(events.some((e) => e.channel === 'smart-alert-clear' && e.payload?.id === 'high-temp'), 'dismissAlert emits smart-alert-clear');
+  events.length = 0;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t1 + 35_000, maxDie: 89.0 }), mockAlertApp);
+  assert(events.length === 0, 'Dismissed thermal episode stays snoozed while temperature remains similar');
+  mainMod.checkSmartAlerts(makeSnap({ ts: t1 + 40_000, maxDie: 96.2 }), mockAlertApp);
+  assert(events.some((e) => e.channel === 'smart-alert' && e.payload?.id === 'high-temp'), 'Severe thermal escalation (>= 95°C & +6°C) re-alerts user');
+
+  // 5. Critical battery alert auto-resolves immediately when charger is connected
+  mainMod.resetSmartAlertsState();
+  events.length = 0;
+  const t2 = t0 + 400_000;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t2, battPct: 9, charging: false }), mockAlertApp);
+  assert(events[events.length - 1]?.payload?.id === 'batt-10' && events[events.length - 1]?.payload?.status === 'active', 'Critical battery alert activates at <= 10% discharging');
+  mainMod.checkSmartAlerts(makeSnap({ ts: t2 + 5_000, battPct: 10, charging: true }), mockAlertApp);
+  const battResolved = events[events.length - 1]?.payload;
+  assert(battResolved?.id === 'batt-10' && battResolved?.status === 'resolved' && battResolved?.autoHideMs > 0, 'Critical battery alert auto-resolves with autoHideMs when charger connects');
+
+  // 6. Critical memory pressure includes RAM culprit and auto-resolves when pressure drops
+  mainMod.resetSmartAlertsState();
+  events.length = 0;
+  const t3 = t0 + 600_000;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t3, pressure: 4, ramPct: 94 }), mockAlertApp);
+  const memAlert = events[events.length - 1]?.payload;
+  assert(memAlert?.id === 'mem-pressure' && memAlert?.status === 'active' && memAlert?.culprit?.name === 'Chrome Helper', 'Memory pressure alert is live and includes top RAM culprit');
+  mainMod.checkSmartAlerts(makeSnap({ ts: t3 + 5_000, pressure: 1, ramPct: 62 }), mockAlertApp);
+  mainMod.checkSmartAlerts(makeSnap({ ts: t3 + 21_000, pressure: 1, ramPct: 60 }), mockAlertApp);
+  const memResolved = events[events.length - 1]?.payload;
+  assert(memResolved?.id === 'mem-pressure' && memResolved?.status === 'resolved' && memResolved?.autoHideMs > 0, 'Memory pressure alert auto-resolves after 15s nominal pressure');
+
+  // 7. Alert config API (thermal profiles & batt-80 toggle) + macmon --no-ports optimization
+  assert(typeof mainMod.api.setActiveView === 'function', 'api.setActiveView is exported function');
+  assert(typeof mainMod.api.setAlertConfig === 'function', 'api.setAlertConfig is exported function');
+  const viewRes = await mainMod.api.setActiveView({ tab: 'procs', sub: 'dev' }, mockAlertApp);
+  assert(viewRes?.ok === true && viewRes?.sub === 'dev', 'setActiveView stores active UI tab/sub');
+
+  const cfgQuiet = await mainMod.api.setAlertConfig({ thermalProfile: 'quiet', batt80Enabled: false, trayMode: 'cpu-temp' }, mockAlertApp);
+  assert(cfgQuiet?.thermalThresholdC === 92 && cfgQuiet?.batt80Enabled === false && cfgQuiet?.trayMode === 'cpu-temp', 'setAlertConfig applies quiet profile (92°C), disables batt-80 and switches trayMode');
+  mainMod.resetSmartAlertsState();
+  events.length = 0;
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 800_000, maxDie: 88 }), mockAlertApp);
+  mainMod.checkSmartAlerts(makeSnap({ ts: t0 + 835_000, maxDie: 89 }), mockAlertApp);
+  assert(events.length === 0, 'Quiet profile (92°C) does not fire thermal alert at 89°C');
+  await mainMod.api.setAlertConfig({ thermalProfile: 'standard', batt80Enabled: true, trayMode: 'cpu-ram' }, mockAlertApp);
+
+  const noPortsProc = tjs.spawn([(tjs.cwd || '.') + '/executables/macmon', '--no-ports'], { stdout: 'pipe', stderr: 'ignore' });
+  const noPortsOut = await noPortsProc.stdout.text();
+  await noPortsProc.wait();
+  const noPortsData = JSON.parse(noPortsOut || '{}');
+  assert(Array.isArray(noPortsData.ports) && noPortsData.ports.length === 0, 'Native macmon --no-ports skips TCP socket scan cleanly');
+
+  mainMod.resetSmartAlertsState();
+}
+
 (async () => {
   console.log('====================================================');
   console.log('       Latata.Hub — E2E Test Suite (Backend)       ');
@@ -433,6 +579,7 @@ async function runConfigAndIntegrityTest() {
     await runMacmonNativeTest();
     await runBackendApiTest();
     await runConfigAndIntegrityTest();
+    await runSmartAlertsLifecycleTest();
   } catch (err) {
     console.error('Fatal test error:', err);
     failed++;

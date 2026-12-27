@@ -166,6 +166,9 @@ static NSDictionary *scanSystemJunk(void) {
     for (NSUInteger i = 0; i < MIN((NSUInteger)3, topCacheItems.count); i++) {
         [topNames addObject:topCacheItems[i][@"name"]];
     }
+    NSArray *topCachePreview = (topCacheItems.count > 5)
+        ? [topCacheItems subarrayWithRange:NSMakeRange(0, 5)]
+        : topCacheItems;
 
     // 2. System & App Logs + Crash Reports (~/Library/Logs, CrashReporter)
     NSArray *logPaths = @[
@@ -210,6 +213,7 @@ static NSDictionary *scanSystemJunk(void) {
     uint64_t devBytes = 0;
     int devCount = 0;
     NSMutableArray *devFoundNames = [NSMutableArray array];
+    NSMutableArray *devItems = [NSMutableArray array];
     for (NSString *label in devPaths) {
         NSString *dp = devPaths[label];
         uint64_t sz = directorySizeFast(dp);
@@ -217,8 +221,12 @@ static NSDictionary *scanSystemJunk(void) {
             devBytes += sz;
             devCount++;
             [devFoundNames addObject:label];
+            [devItems addObject:@{@"name": label, @"bytes": @(sz)}];
         }
     }
+    [devItems sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"bytes"] compare:a[@"bytes"]];
+    }];
 
     // 5. Temp files ($TMPDIR older than 24h, excluding active tinyjs/tjs/apple items)
     NSString *tmpDir = NSTemporaryDirectory() ?: @"/tmp";
@@ -241,16 +249,18 @@ static NSDictionary *scanSystemJunk(void) {
         @{
             @"id": @"caches",
             @"title": @"Pamięć podręczna aplikacji",
-            @"subtitle": topNames.count > 0 ? [NSString stringWithFormat:@"~/Library/Caches (%@)", [topNames componentsJoinedByString:@", "]] : @"~/Library/Caches (bufory aplikacji)",
+            @"subtitle": topNames.count > 0 ? [NSString stringWithFormat:@"~/Library/Caches + App Support (%@)", [topNames componentsJoinedByString:@", "]] : @"~/Library/Caches + Brave/Chrome/Discord/VS Code/Spotify",
             @"bytes": @(cachesBytes),
-            @"count": @(cachesCount)
+            @"count": @(cachesCount),
+            @"items": topCachePreview
         },
         @{
             @"id": @"dev",
             @"title": @"Cache deweloperski i pakietów",
             @"subtitle": devFoundNames.count > 0 ? [devFoundNames componentsJoinedByString:@" • "] : @"npm, pip, Homebrew, Xcode DerivedData",
             @"bytes": @(devBytes),
-            @"count": @(devCount)
+            @"count": @(devCount),
+            @"items": devItems
         },
         @{
             @"id": @"logs",
@@ -417,10 +427,12 @@ static void runSingleFtsPass(
     NSString *home,
     BOOL isHomeRoot,
     NSUInteger maxItems,
+    double deadlineSec,
     NSMutableArray<NSDictionary *> *candidateDirs,
     NSMutableArray<NSDictionary *> *topFiles,
     uint64_t *outTotalBytes,
-    BOOL *outPermissionDenied
+    BOOL *outPermissionDenied,
+    BOOL *outTimedOut
 ) {
     char *paths[2] = { (char *)[scanRoot fileSystemRepresentation], NULL };
     FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
@@ -439,10 +451,15 @@ static void runSingleFtsPass(
     uint64_t totalRootBytes = 0;
     uint64_t visitedCount = 0;
     BOOL rootIsApp = [[scanRoot lowercaseString] hasSuffix:@".app"];
+    CFAbsoluteTime deadlineAt = CFAbsoluteTimeGetCurrent() + (deadlineSec > 0 ? deadlineSec : 10.0);
 
     FTSENT *ent = NULL;
     while ((ent = fts_read(fts)) != NULL) {
         visitedCount++;
+        if ((visitedCount & 1023) == 0 && CFAbsoluteTimeGetCurrent() >= deadlineAt) {
+            if (outTimedOut) *outTimedOut = YES;
+            break;
+        }
         if (ent->fts_info == FTS_DNR || ent->fts_info == FTS_ERR) {
             if (ent->fts_errno == EPERM || ent->fts_errno == EACCES) {
                 if (outPermissionDenied) *outPermissionDenied = YES;
@@ -580,13 +597,14 @@ static NSDictionary *scanDiskUsage(NSString *customPath) {
     NSUInteger maxItems = 10;
     uint64_t totalRootBytes = 0;
     BOOL permissionDenied = NO;
+    BOOL timedOut = NO;
 
-    runSingleFtsPass(rootPath, home, isHomeRoot, maxItems, candidateDirs, topFiles, &totalRootBytes, &permissionDenied);
+    runSingleFtsPass(rootPath, home, isHomeRoot, maxItems, 10.0, candidateDirs, topFiles, &totalRootBytes, &permissionDenied, &timedOut);
 
     // Fallback if root directory listing was restricted (e.g. inside test sandbox)
-    if (isHomeRoot && candidateDirs.count == 0 && topFiles.count == 0 && !permissionDenied) {
+    if (isHomeRoot && candidateDirs.count == 0 && topFiles.count == 0 && !permissionDenied && !timedOut) {
         if ([fm fileExistsAtPath:@"/Applications"]) {
-            runSingleFtsPass(@"/Applications", home, NO, maxItems, candidateDirs, topFiles, &totalRootBytes, NULL);
+            runSingleFtsPass(@"/Applications", home, NO, maxItems, 5.0, candidateDirs, topFiles, &totalRootBytes, NULL, &timedOut);
         }
     }
 
@@ -605,7 +623,8 @@ static NSDictionary *scanDiskUsage(NSString *customPath) {
         @"totalScannedBytes": @(totalRootBytes),
         @"topDirs": topDirsResult,
         @"topFiles": topFiles,
-        @"permissionDenied": @(permissionDenied)
+        @"permissionDenied": @(permissionDenied),
+        @"timedOut": @(timedOut)
     };
 }
 
@@ -649,6 +668,13 @@ static NSString *iconDataUrlForPath(NSString *path) {
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
+        BOOL skipPorts = NO;
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--no-ports") == 0) {
+                skipPorts = YES;
+                break;
+            }
+        }
         if (argc >= 3 && strcmp(argv[1], "--icon") == 0) {
             NSString *targetPath = [NSString stringWithUTF8String:argv[2]];
             NSString *dataUrl = iconDataUrlForPath(targetPath);
@@ -1302,8 +1328,8 @@ int main(int argc, const char * argv[]) {
                         else if ([lowerName containsString:@"colima"]) dockerEngine = @"Colima";
                     }
 
-                    // Scan open file descriptors of this process for listening TCP sockets
-                    int fdBufSize = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+                    // Scan open file descriptors of this process for listening TCP sockets (skipped with --no-ports)
+                    int fdBufSize = skipPorts ? 0 : proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
                     if (fdBufSize > 0 && fdBufSize < 1024 * 64) {
                         struct proc_fdinfo *fdInfo = (struct proc_fdinfo *)malloc(fdBufSize);
                         if (fdInfo) {

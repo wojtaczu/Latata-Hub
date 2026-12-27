@@ -41,6 +41,16 @@ let isSystemSleeping = false;
 let lastUiHeartbeatAt = Date.now();
 let lastWebViewReloadAt = 0;
 let isRecoveringWebView = false;
+let lastMacmonOkAt = 0;
+let lastPortsList = [];
+let lastPortsScanAt = 0;
+let activeUiTab = 'dashboard';
+let activeUiProcsSub = 'top-cpu';
+let alertThermalThresholdC = 85;
+let alertThermalResolveC = 78;
+let alertThermalEscalateC = 95;
+let alertBatt80Enabled = true;
+let trayDisplayMode = 'cpu-ram'; // 'cpu-ram' | 'cpu-temp' | 'icon-only'
 
 function resetUiPushCache() {
   sentIconsToUi.clear();
@@ -343,11 +353,33 @@ async function setLaunchAtLogin(app, enabled) {
 }
 const caseBatteryCache = new Map();
 
-// Smart Alerts state
+// Smart Alerts state (live lifecycle with hysteresis, timestamps & culprit tracking)
+const ALERT_TEMP_TRIGGER_MS = 30_000;
+const ALERT_TEMP_RESOLVE_MS = 15_000;
+const ALERT_TEMP_ESCALATE_DELTA_C = 6;
+const ALERT_PRESSURE_RESOLVE_MS = 15_000;
+
 const alertCooldowns = new Map();
-let highTempSec = 0;
+const activeAlerts = new Map();    // id -> current live alert payload
+const dismissedAlerts = new Map(); // id -> { dismissedAt, value }
+
+let highTempSince = 0;
+let highTempCoolSince = 0;
+let highTempPeak = 0;
+let highTempPeakSensor = 'SoC Max Die';
+let highTempTopCulprit = null;
+let highTempActive = false;
+
+let memPressureSince = 0;
+let memPressureCoolSince = 0;
+let memPressureActive = false;
+
+let batt10Since = 0;
+let batt10Active = false;
+
 let pingFailStreak = 0;
 let wasOffline = false;
+let offlineSince = 0;
 let prevBattPct = null;
 let alertedBatt15 = false;
 let alertedBatt10 = false;
@@ -456,11 +488,12 @@ async function resolveMacmonPath(app) {
   return null;
 }
 
-async function runMacmon(app) {
+async function runMacmon(app, includePorts = true) {
   const bin = await resolveMacmonPath(app);
   if (!bin) return null;
   try {
-    const text = await spawnTextWithTimeout([bin], 3500);
+    const args = includePorts ? [bin] : [bin, '--no-ports'];
+    const text = await spawnTextWithTimeout(args, 3500);
     if (!text) return null;
     return JSON.parse(text);
   } catch (_) {
@@ -648,11 +681,26 @@ async function collectTelemetry(app) {
     measurePingOnce();
   }
 
+  const needPorts =
+    lastPortsScanAt === 0 ||
+    (activeUiTab === 'procs' && activeUiProcsSub === 'dev') ||
+    (now - lastPortsScanAt >= 5000);
+
   const [nativeData, sysBatt, sysWifi] = await Promise.all([
-    runMacmon(app),
+    runMacmon(app, needPorts),
     app.system.battery().catch(() => null),
     app.system.wifi().catch(() => null),
   ]);
+
+  const macmonOk = Boolean(nativeData && typeof nativeData === 'object');
+  if (macmonOk) {
+    lastMacmonOkAt = now;
+    if (needPorts && Array.isArray(nativeData.ports)) {
+      lastPortsList = nativeData.ports;
+      lastPortsScanAt = now;
+    }
+  }
+  const macmonAgeMs = lastMacmonOkAt > 0 ? Math.max(0, now - lastMacmonOkAt) : null;
 
   const cpu = readCpuUsage(nativeData?.cpuMeta);
 
@@ -720,7 +768,7 @@ async function collectTelemetry(app) {
     .sort((a, b) => (b.memBytes - a.memBytes) || (b.cpuPercent - a.cpuPercent))
     .slice(0, 10);
 
-  const rawPorts = Array.isArray(nativeData?.ports) ? nativeData.ports : [];
+  const rawPorts = (needPorts && Array.isArray(nativeData?.ports)) ? nativeData.ports : lastPortsList;
   const sortedPorts = [...rawPorts]
     .map((pt) => {
       const portNum = Number(pt.port) || 0;
@@ -950,6 +998,8 @@ async function collectTelemetry(app) {
 
   const snapshot = {
     timestamp: now,
+    macmonOk,
+    macmonAgeMs,
     host: tjs.hostName || 'Mac',
     user: tjs.system.userInfo?.userName || 'user',
     desktopWidgetMode,
@@ -975,8 +1025,7 @@ async function collectTelemetry(app) {
   return snapshot;
 }
 
-function canSendAlert(key, cooldownMs = 300_000) {
-  const now = Date.now();
+function canSendAlert(key, cooldownMs = 300_000, now = Date.now()) {
   const prev = alertCooldowns.get(key) || 0;
   if (now - prev >= cooldownMs) {
     if (alertCooldowns.size > 64) {
@@ -989,142 +1038,605 @@ function canSendAlert(key, cooldownMs = 300_000) {
   return false;
 }
 
-function sendSmartNotification(app, title, body, level = 'warn', id = 'alert') {
-  // Emit a quiet in-app alert banner instead of macOS system notifications
-  // (keeps the app peaceful while surfacing critical hardware/network warnings).
+function formatClockTime(ts) {
+  const d = new Date(ts || Date.now());
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatAlertDuration(ms, isEn = false) {
+  const totalSec = Math.max(1, Math.floor((Number(ms) || 0) / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) {
+    return remSec > 0 ? `${totalMin}m ${remSec}s` : `${totalMin}m`;
+  }
+  const hrs = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`;
+}
+
+function pickThermalSource(temps, isEn = false) {
+  const candidates = [
+    { value: Number(temps?.maxDie) || 0, sensor: 'SoC Max Die' },
+    { value: Number(temps?.cpu) || 0, sensor: 'CPU' },
+    { value: Number(temps?.gpu) || 0, sensor: 'GPU' },
+    { value: Number(temps?.soc) || 0, sensor: isEn ? 'SoC' : 'SoC' },
+  ];
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i++) {
+    if (candidates[i].value > best.value) best = candidates[i];
+  }
+  return best;
+}
+
+function pickCpuCulprit(snapshot) {
+  const top = snapshot?.cpu?.topProcesses?.[0];
+  if (top && top.name && (Number(top.cpuPercent) || 0) >= 5) {
+    return {
+      name: top.name,
+      pid: Number(top.pid) || 0,
+      metric: `${Math.round(Number(top.cpuPercent) || 0)}% CPU`,
+    };
+  }
+  const gpuUtil = Number(snapshot?.gpu?.deviceUtilization) || 0;
+  if (gpuUtil >= 50) {
+    return {
+      name: 'GPU',
+      pid: 0,
+      metric: `${Math.round(gpuUtil)}% GPU`,
+    };
+  }
+  if (top && top.name) {
+    return {
+      name: top.name,
+      pid: Number(top.pid) || 0,
+      metric: `${Math.round(Number(top.cpuPercent) || 0)}% CPU`,
+    };
+  }
+  return null;
+}
+
+function pickRamCulprit(snapshot) {
+  const top = snapshot?.memory?.topProcesses?.[0];
+  if (top && top.name && (Number(top.memBytes) || 0) > 0) {
+    const gb = (Number(top.memBytes) / (1024 ** 3)).toFixed(1);
+    return {
+      name: top.name,
+      pid: Number(top.pid) || 0,
+      metric: `${gb} GB RAM`,
+    };
+  }
+  return null;
+}
+
+function getTopVisibleActiveAlert() {
+  let best = null;
+  for (const [id, alert] of activeAlerts.entries()) {
+    if (dismissedAlerts.has(id)) continue;
+    if (!best || (alert.priority || 0) > (best.priority || 0)) {
+      best = alert;
+    }
+  }
+  return best;
+}
+
+function pushSmartAlert(app, payload) {
   try {
-    app?.push?.('smart-alert', {
-      id,
-      level,
-      title,
-      body,
-      timestamp: Date.now(),
-    });
+    app?.push?.('smart-alert', payload);
   } catch (_) {}
 }
 
-function checkSmartAlerts(snapshot, app) {
-  if (!snapshot) return;
-  const isEn = appLang === 'en';
+function pushSmartAlertClear(app, id = null) {
+  try {
+    app?.push?.('smart-alert-clear', { id });
+  } catch (_) {}
+}
 
-  // 1. High CPU / GPU Temperature (> 85°C for >= 30s)
-  const maxTemp = Math.max(snapshot.temps?.cpu || 0, snapshot.temps?.gpu || 0, snapshot.temps?.maxDie || 0);
-  if (maxTemp >= 85) {
-    highTempSec++;
-    if (highTempSec >= 30 && canSendAlert('high-temp', 300_000)) {
-      sendSmartNotification(
-        app,
-        isEn ? '🔥 High System Temperature!' : '🔥 Wysoka temperatura układu!',
-        isEn
-          ? `CPU/GPU temperature has been ${maxTemp.toFixed(1)}°C for over 30 seconds.`
-          : `Temperatura CPU/GPU wynosi ${maxTemp.toFixed(1)}°C od ponad 30 sekund.`,
-        'crit',
-        'high-temp'
-      );
+function syncActiveAlertToUi(app) {
+  const top = getTopVisibleActiveAlert();
+  if (top) {
+    pushSmartAlert(app, top);
+    return true;
+  }
+  return false;
+}
+
+export function resetSmartAlertsState() {
+  alertCooldowns.clear();
+  activeAlerts.clear();
+  dismissedAlerts.clear();
+  highTempSince = 0;
+  highTempCoolSince = 0;
+  highTempPeak = 0;
+  highTempPeakSensor = 'SoC Max Die';
+  highTempTopCulprit = null;
+  highTempActive = false;
+  memPressureSince = 0;
+  memPressureCoolSince = 0;
+  memPressureActive = false;
+  batt10Since = 0;
+  batt10Active = false;
+  pingFailStreak = 0;
+  wasOffline = false;
+  offlineSince = 0;
+  prevBattPct = null;
+  alertedBatt15 = false;
+  alertedBatt10 = false;
+  alertedBatt80 = false;
+}
+
+export function checkSmartAlerts(snapshot, app) {
+  if (!snapshot) return;
+  const now = Number(snapshot.timestamp) || Date.now();
+  const isEn = appLang === 'en';
+  let resolvedToShow = null;
+  let infoToShow = null;
+
+  // 1. High CPU / GPU / SoC Temperature (>= 85°C for >= 30s, resolves < 78°C for >= 15s)
+  const { value: maxTemp, sensor: hotSensor } = pickThermalSource(snapshot.temps, isEn);
+  const currentCpuCulprit = pickCpuCulprit(snapshot);
+
+  if (maxTemp >= alertThermalThresholdC) {
+    highTempCoolSince = 0;
+    if (!highTempSince) {
+      highTempSince = now;
+      highTempPeak = maxTemp;
+      highTempPeakSensor = hotSensor;
+      highTempTopCulprit = currentCpuCulprit;
+    } else {
+      if (maxTemp >= highTempPeak) {
+        highTempPeak = maxTemp;
+        highTempPeakSensor = hotSensor;
+      }
+      if (currentCpuCulprit) {
+        highTempTopCulprit = currentCpuCulprit;
+      }
+    }
+
+    if (!highTempActive && now - highTempSince >= ALERT_TEMP_TRIGGER_MS) {
+      highTempActive = true;
+      dismissedAlerts.delete('high-temp');
+    }
+
+    if (highTempActive) {
+      const snooze = dismissedAlerts.get('high-temp');
+      if (
+        snooze &&
+        maxTemp >= alertThermalEscalateC &&
+        maxTemp >= (Number(snooze.value) || 0) + ALERT_TEMP_ESCALATE_DELTA_C
+      ) {
+        dismissedAlerts.delete('high-temp');
+      }
+
+      const elapsed = now - highTempSince;
+      const culprit = currentCpuCulprit || highTempTopCulprit;
+      const sensorLabel = hotSensor || highTempPeakSensor;
+      const peakPart = highTempPeak > maxTemp + 0.4
+        ? (isEn ? ` (peak ${highTempPeak.toFixed(1)}°C)` : ` (szczyt ${highTempPeak.toFixed(1)}°C)`)
+        : '';
+      activeAlerts.set('high-temp', {
+        id: 'high-temp',
+        status: 'active',
+        level: 'crit',
+        priority: 100,
+        title: isEn ? '🔥 High System Temperature' : '🔥 Wysoka temperatura układu',
+        body: isEn
+          ? `Now ${maxTemp.toFixed(1)}°C${peakPart} · ${sensorLabel}`
+          : `Teraz ${maxTemp.toFixed(1)}°C${peakPart} · ${sensorLabel}`,
+        meta: isEn
+          ? `since ${formatClockTime(highTempSince)} · ${formatAlertDuration(elapsed, true)}`
+          : `od ${formatClockTime(highTempSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+        culprit,
+        action: { tab: 'top-cpu', label: isEn ? 'Processes →' : 'Procesy →' },
+        startedAt: highTempSince,
+        updatedAt: now,
+        resolvedAt: null,
+        sensor: sensorLabel,
+        currentValue: maxTemp,
+        peakValue: highTempPeak,
+        autoHideMs: null,
+        timestamp: now,
+      });
+    }
+  } else if (highTempActive) {
+    // Active thermal episode is cooling down — use hysteresis (< 78°C for 15s)
+    if (maxTemp < alertThermalResolveC) {
+      if (!highTempCoolSince) highTempCoolSince = now;
+      if (now - highTempCoolSince >= ALERT_TEMP_RESOLVE_MS) {
+        const wasDismissed = dismissedAlerts.has('high-temp');
+        const started = highTempSince;
+        const peak = highTempPeak;
+        const culprit = highTempTopCulprit;
+        const duration = now - started;
+
+        highTempActive = false;
+        highTempSince = 0;
+        highTempCoolSince = 0;
+        highTempPeak = 0;
+        highTempTopCulprit = null;
+        activeAlerts.delete('high-temp');
+        dismissedAlerts.delete('high-temp');
+
+        if (!wasDismissed) {
+          resolvedToShow = {
+            id: 'high-temp',
+            status: 'resolved',
+            level: 'good',
+            priority: 100,
+            title: isEn ? '✓ Temperature Back to Normal' : '✓ Temperatura wróciła do normy',
+            body: isEn
+              ? `Now ${maxTemp.toFixed(1)}°C · peak ${peak.toFixed(1)}°C at ${formatClockTime(started)} (${formatAlertDuration(duration, true)})`
+              : `Teraz ${maxTemp.toFixed(1)}°C · szczyt ${peak.toFixed(1)}°C o ${formatClockTime(started)} (${formatAlertDuration(duration, false)})`,
+            meta: isEn ? `cooled ${formatClockTime(now)}` : `schłodzono ${formatClockTime(now)}`,
+            culprit,
+            action: { tab: 'top-cpu', label: isEn ? 'Processes →' : 'Procesy →' },
+            startedAt: started,
+            updatedAt: now,
+            resolvedAt: now,
+            sensor: highTempPeakSensor,
+            currentValue: maxTemp,
+            peakValue: peak,
+            autoHideMs: 15_000,
+            timestamp: now,
+          };
+        }
+      } else {
+        // Cooling in progress — update banner live so user sees temperature dropping immediately
+        const elapsed = now - highTempSince;
+        activeAlerts.set('high-temp', {
+          id: 'high-temp',
+          status: 'active',
+          level: 'warn',
+          priority: 100,
+          title: isEn ? '🌡 Cooling Down' : '🌡 Temperatura spada',
+          body: isEn
+            ? `Now ${maxTemp.toFixed(1)}°C (peak ${highTempPeak.toFixed(1)}°C) · stabilizing...`
+            : `Teraz ${maxTemp.toFixed(1)}°C (szczyt ${highTempPeak.toFixed(1)}°C) · stabilizacja...`,
+          meta: isEn
+            ? `since ${formatClockTime(highTempSince)} · ${formatAlertDuration(elapsed, true)}`
+            : `od ${formatClockTime(highTempSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+          culprit: currentCpuCulprit || highTempTopCulprit,
+          action: { tab: 'top-cpu', label: isEn ? 'Processes →' : 'Procesy →' },
+          startedAt: highTempSince,
+          updatedAt: now,
+          resolvedAt: null,
+          sensor: highTempPeakSensor,
+          currentValue: maxTemp,
+          peakValue: highTempPeak,
+          autoHideMs: null,
+          timestamp: now,
+        });
+      }
+    } else {
+      // Hysteresis band (78°C - 84.9°C): stay active without flickering
+      highTempCoolSince = 0;
+      const elapsed = now - highTempSince;
+      activeAlerts.set('high-temp', {
+        id: 'high-temp',
+        status: 'active',
+        level: 'crit',
+        priority: 100,
+        title: isEn ? '🔥 High System Temperature' : '🔥 Wysoka temperatura układu',
+        body: isEn
+          ? `Now ${maxTemp.toFixed(1)}°C (peak ${highTempPeak.toFixed(1)}°C) · ${highTempPeakSensor}`
+          : `Teraz ${maxTemp.toFixed(1)}°C (szczyt ${highTempPeak.toFixed(1)}°C) · ${highTempPeakSensor}`,
+        meta: isEn
+          ? `since ${formatClockTime(highTempSince)} · ${formatAlertDuration(elapsed, true)}`
+          : `od ${formatClockTime(highTempSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+        culprit: currentCpuCulprit || highTempTopCulprit,
+        action: { tab: 'top-cpu', label: isEn ? 'Processes →' : 'Procesy →' },
+        startedAt: highTempSince,
+        updatedAt: now,
+        resolvedAt: null,
+        sensor: highTempPeakSensor,
+        currentValue: maxTemp,
+        peakValue: highTempPeak,
+        autoHideMs: null,
+        timestamp: now,
+      });
     }
   } else {
-    highTempSec = 0;
+    highTempSince = 0;
+    highTempCoolSince = 0;
+    highTempPeak = 0;
+    highTempTopCulprit = null;
   }
 
-  // 2. Memory Pressure / Swap / Memory Leak (> 5 GB single process + high usage)
+  // 2. Memory Pressure (LIVE with auto-resolve) / Single-process Memory Leak
   const pressure = snapshot.memory?.pressureLevel || 1;
+  const ramCulprit = pickRamCulprit(snapshot);
   const topRamProc = snapshot.memory?.topProcesses?.[0];
   const fiveGB = 5 * 1024 * 1024 * 1024;
-  if (pressure >= 4 && canSendAlert('mem-pressure', 300_000)) {
-    sendSmartNotification(
-      app,
-      isEn ? '⚠️ Critical Memory Pressure' : '⚠️ Krytyczne obciążenie pamięci RAM',
-      isEn
-        ? `System is actively using swap space (${((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1)} GB).`
-        : `System intensywnie korzysta z pamięci Swap (${((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1)} GB).`,
-      'crit',
-      'mem-pressure'
-    );
-  } else if (topRamProc && topRamProc.memBytes >= fiveGB && (snapshot.memory?.percent || 0) >= 85 && canSendAlert(`mem-leak-${topRamProc.pid}`, 600_000)) {
-    sendSmartNotification(
-      app,
-      isEn ? `⚠️ High RAM Usage: ${topRamProc.name}` : `⚠️ Wysokie zużycie RAM: ${topRamProc.name}`,
-      isEn
-        ? `Process ${topRamProc.name} (PID ${topRamProc.pid}) is using ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM.`
-        : `Proces ${topRamProc.name} (PID ${topRamProc.pid}) zajmuje ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM.`,
-      'warn',
-      `mem-leak-${topRamProc.pid}`
-    );
+  if (pressure >= 4) {
+    memPressureCoolSince = 0;
+    if (!memPressureActive) {
+      memPressureActive = true;
+      memPressureSince = now;
+      dismissedAlerts.delete('mem-pressure');
+    }
+    const elapsed = now - memPressureSince;
+    const swapGb = ((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1);
+    const ramPct = Math.round(snapshot.memory?.percent || 0);
+    activeAlerts.set('mem-pressure', {
+      id: 'mem-pressure',
+      status: 'active',
+      level: 'crit',
+      priority: 80,
+      title: isEn ? '⚠️ Critical Memory Pressure' : '⚠️ Krytyczne obciążenie RAM',
+      body: isEn
+        ? `RAM ${ramPct}% · Swap ${swapGb} GB`
+        : `RAM ${ramPct}% · Swap ${swapGb} GB`,
+      meta: isEn
+        ? `since ${formatClockTime(memPressureSince)} · ${formatAlertDuration(elapsed, true)}`
+        : `od ${formatClockTime(memPressureSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+      culprit: ramCulprit,
+      action: { tab: 'top-ram', label: 'RAM →' },
+      startedAt: memPressureSince,
+      updatedAt: now,
+      resolvedAt: null,
+      currentValue: ramPct,
+      autoHideMs: null,
+      timestamp: now,
+    });
+  } else if (memPressureActive && pressure <= 2) {
+    if (!memPressureCoolSince) memPressureCoolSince = now;
+    if (now - memPressureCoolSince >= ALERT_PRESSURE_RESOLVE_MS) {
+      const wasDismissed = dismissedAlerts.has('mem-pressure');
+      const started = memPressureSince;
+      memPressureActive = false;
+      memPressureSince = 0;
+      memPressureCoolSince = 0;
+      activeAlerts.delete('mem-pressure');
+      dismissedAlerts.delete('mem-pressure');
+      if (!wasDismissed && !resolvedToShow) {
+        resolvedToShow = {
+          id: 'mem-pressure',
+          status: 'resolved',
+          level: 'good',
+          priority: 80,
+          title: isEn ? '✓ Memory Pressure Normalized' : '✓ Obciążenie RAM wróciło do normy',
+          body: isEn
+            ? `RAM ${Math.round(snapshot.memory?.percent || 0)}% · pressure is nominal again.`
+            : `RAM ${Math.round(snapshot.memory?.percent || 0)}% · ciśnienie pamięci znów w normie.`,
+          meta: formatClockTime(now),
+          culprit: null,
+          action: { tab: 'top-ram', label: 'RAM →' },
+          startedAt: started,
+          updatedAt: now,
+          resolvedAt: now,
+          autoHideMs: 12_000,
+          timestamp: now,
+        };
+      }
+    }
+  } else if (memPressureActive) {
+    memPressureCoolSince = 0;
+    const elapsed = now - memPressureSince;
+    const swapGb = ((snapshot.memory?.swapUsed || 0) / 1e9).toFixed(1);
+    const ramPct = Math.round(snapshot.memory?.percent || 0);
+    activeAlerts.set('mem-pressure', {
+      id: 'mem-pressure',
+      status: 'active',
+      level: 'crit',
+      priority: 80,
+      title: isEn ? '⚠️ Critical Memory Pressure' : '⚠️ Krytyczne obciążenie RAM',
+      body: `RAM ${ramPct}% · Swap ${swapGb} GB`,
+      meta: isEn
+        ? `since ${formatClockTime(memPressureSince)} · ${formatAlertDuration(elapsed, true)}`
+        : `od ${formatClockTime(memPressureSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+      culprit: ramCulprit,
+      action: { tab: 'top-ram', label: 'RAM →' },
+      startedAt: memPressureSince,
+      updatedAt: now,
+      resolvedAt: null,
+      currentValue: ramPct,
+      autoHideMs: null,
+      timestamp: now,
+    });
+  } else {
+    memPressureCoolSince = 0;
+    if (
+      topRamProc &&
+      topRamProc.memBytes >= fiveGB &&
+      (snapshot.memory?.percent || 0) >= 85 &&
+      canSendAlert(`mem-leak-${topRamProc.pid}`, 600_000, now)
+    ) {
+      infoToShow = {
+        id: `mem-leak-${topRamProc.pid}`,
+        status: 'info',
+        level: 'warn',
+        priority: 40,
+        title: isEn ? `⚠️ High RAM Usage: ${topRamProc.name}` : `⚠️ Wysokie zużycie RAM: ${topRamProc.name}`,
+        body: isEn
+          ? `PID ${topRamProc.pid} is using ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM (${Math.round(snapshot.memory?.percent || 0)}% total).`
+          : `PID ${topRamProc.pid} zajmuje ${(topRamProc.memBytes / (1024 ** 3)).toFixed(1)} GB RAM (łącznie ${Math.round(snapshot.memory?.percent || 0)}%).`,
+        meta: formatClockTime(now),
+        culprit: ramCulprit,
+        action: { tab: 'top-ram', label: 'RAM →' },
+        startedAt: now,
+        updatedAt: now,
+        autoHideMs: 15_000,
+        timestamp: now,
+      };
+    }
   }
 
-  // 3. Battery thresholds (< 15%, <= 10%, >= 80% charged)
+  // 3. Battery thresholds (batt-10 LIVE with auto-resolve on charge, batt-15 & batt-80 timed info)
   const bPct = snapshot.battery?.percent ?? 100;
   const charging = Boolean(snapshot.battery?.charging || snapshot.battery?.plugged);
   if (!charging) {
     alertedBatt80 = false;
-    if (bPct <= 10 && !alertedBatt10) {
-      alertedBatt10 = true;
-      alertedBatt15 = true;
-      sendSmartNotification(
-        app,
-        isEn ? '🚨 Critical Battery Level (≤ 10%)!' : '🚨 Krytyczny poziom baterii (≤ 10%)!',
-        isEn
-          ? `Only ${bPct}% battery remaining. Widget switched to alert mode.`
-          : `Pozostało tylko ${bPct}% baterii. Widżet przełączył się w tryb ostrzegawczy.`,
-        'crit',
-        'batt-10'
-      );
+    if (bPct <= 10) {
+      if (!batt10Active) {
+        batt10Active = true;
+        batt10Since = now;
+        alertedBatt10 = true;
+        alertedBatt15 = true;
+        dismissedAlerts.delete('batt-10');
+      }
+      activeAlerts.set('batt-10', {
+        id: 'batt-10',
+        status: 'active',
+        level: 'crit',
+        priority: 90,
+        title: isEn ? '🚨 Critical Battery (≤ 10%)' : '🚨 Krytyczna bateria (≤ 10%)',
+        body: isEn
+          ? `Only ${bPct}% remaining — connect power adapter.`
+          : `Pozostało tylko ${bPct}% — podłącz zasilacz.`,
+        meta: isEn ? `since ${formatClockTime(batt10Since)}` : `od ${formatClockTime(batt10Since)}`,
+        culprit: null,
+        action: { tab: 'power', label: isEn ? 'Battery →' : 'Bateria →' },
+        startedAt: batt10Since,
+        updatedAt: now,
+        resolvedAt: null,
+        currentValue: bPct,
+        autoHideMs: null,
+        timestamp: now,
+      });
     } else if (bPct <= 15 && bPct > 10 && !alertedBatt15) {
       alertedBatt15 = true;
-      sendSmartNotification(
-        app,
-        isEn ? '🔋 Low Battery Warning (15%)' : '🔋 Niski poziom baterii (15%)',
-        isEn
-          ? `Battery level dropped to ${bPct}%. Consider connecting charger.`
+      infoToShow = infoToShow || {
+        id: 'batt-15',
+        status: 'info',
+        level: 'warn',
+        priority: 45,
+        title: isEn ? '🔋 Low Battery Warning (15%)' : '🔋 Niski poziom baterii (15%)',
+        body: isEn
+          ? `Battery dropped to ${bPct}%. Consider connecting charger.`
           : `Poziom baterii spadł do ${bPct}%. Warto podłączyć zasilacz.`,
-        'warn',
-        'batt-15'
-      );
+        meta: formatClockTime(now),
+        culprit: null,
+        action: { tab: 'power', label: isEn ? 'Battery →' : 'Bateria →' },
+        startedAt: now,
+        updatedAt: now,
+        autoHideMs: 15_000,
+        timestamp: now,
+      };
     }
   } else {
+    if (batt10Active) {
+      const wasDismissed = dismissedAlerts.has('batt-10');
+      const started = batt10Since;
+      batt10Active = false;
+      batt10Since = 0;
+      activeAlerts.delete('batt-10');
+      dismissedAlerts.delete('batt-10');
+      if (!wasDismissed && !resolvedToShow) {
+        resolvedToShow = {
+          id: 'batt-10',
+          status: 'resolved',
+          level: 'good',
+          priority: 90,
+          title: isEn ? '⚡ Charger Connected' : '⚡ Podłączono zasilacz',
+          body: isEn
+            ? `Battery is now charging (${bPct}%).`
+            : `Bateria ładuje się (${bPct}%).`,
+          meta: formatClockTime(now),
+          culprit: null,
+          action: { tab: 'power', label: isEn ? 'Battery →' : 'Bateria →' },
+          startedAt: started,
+          updatedAt: now,
+          resolvedAt: now,
+          autoHideMs: 10_000,
+          timestamp: now,
+        };
+      }
+    }
     if (bPct > 15) alertedBatt15 = false;
     if (bPct > 10) alertedBatt10 = false;
-    if (prevBattPct !== null && prevBattPct < 80 && bPct >= 80 && !alertedBatt80) {
+    if (alertBatt80Enabled && prevBattPct !== null && prevBattPct < 80 && bPct >= 80 && !alertedBatt80) {
       alertedBatt80 = true;
-      sendSmartNotification(
-        app,
-        isEn ? '⚡ Battery Charged to 80%' : '⚡ Bateria naładowana w 80%',
-        isEn
-          ? 'Reached 80% charge — optimal level for battery longevity.'
-          : 'Osiągnięto 80% naładowania — optymalny poziom dla długiej żywotności ogniwa.',
-        'good',
-        'batt-80'
-      );
+      infoToShow = infoToShow || {
+        id: 'batt-80',
+        status: 'info',
+        level: 'good',
+        priority: 20,
+        title: isEn ? '⚡ Battery Charged to 80%' : '⚡ Bateria naładowana w 80%',
+        body: isEn
+          ? 'Reached 80% — optimal level for battery longevity.'
+          : 'Osiągnięto 80% — optymalny poziom dla żywotności ogniwa.',
+        meta: formatClockTime(now),
+        culprit: null,
+        action: null,
+        startedAt: now,
+        updatedAt: now,
+        autoHideMs: 12_000,
+        timestamp: now,
+      };
     }
   }
   prevBattPct = bPct;
 
-  // 4. Internet connectivity (Wi-Fi / Ping loss)
+  // 4. Internet connectivity (LIVE with auto-resolve on reconnect)
   const wifiOff = (snapshot.wifi?.bars || 0) === 0 && (!snapshot.network?.ip || snapshot.network.ip === '—');
-  if ((wifiOff || pingFailStreak >= 3) && !wasOffline) {
-    wasOffline = true;
-    if (canSendAlert('net-lost', 60_000)) {
-      sendSmartNotification(
-        app,
-        isEn ? '📡 Internet Connection Lost' : '📡 Utracono połączenie z internetem',
-        isEn
-          ? 'No network response (Ping / Wi-Fi unavailable).'
-          : 'Brak odpowiedzi z sieci (Ping / Wi-Fi niedostępne).',
-        'crit',
-        'net-lost'
-      );
+  if (wifiOff || pingFailStreak >= 3) {
+    if (!wasOffline) {
+      wasOffline = true;
+      offlineSince = now;
+      dismissedAlerts.delete('net-lost');
     }
+    const elapsed = now - offlineSince;
+    activeAlerts.set('net-lost', {
+      id: 'net-lost',
+      status: 'active',
+      level: 'crit',
+      priority: 70,
+      title: isEn ? '📡 Internet Connection Lost' : '📡 Brak połączenia z internetem',
+      body: isEn
+        ? 'No network response (Ping / Wi-Fi unavailable).'
+        : 'Brak odpowiedzi z sieci (Ping / Wi-Fi niedostępne).',
+      meta: isEn
+        ? `since ${formatClockTime(offlineSince)} · ${formatAlertDuration(elapsed, true)}`
+        : `od ${formatClockTime(offlineSince)} · trwa ${formatAlertDuration(elapsed, false)}`,
+      culprit: null,
+      action: { tab: 'network', label: isEn ? 'Network →' : 'Sieć →' },
+      startedAt: offlineSince,
+      updatedAt: now,
+      resolvedAt: null,
+      autoHideMs: null,
+      timestamp: now,
+    });
   } else if (!wifiOff && pingFailStreak === 0 && latestPingMs !== null && wasOffline) {
+    const wasDismissed = dismissedAlerts.has('net-lost');
+    const started = offlineSince;
+    const duration = now - started;
     wasOffline = false;
-    sendSmartNotification(
-      app,
-      isEn ? '✅ Internet Connection Restored' : '✅ Połączenie z internetem przywrócone',
-      isEn
-        ? `Network is reachable again (Ping: ${latestPingMs} ms).`
-        : `Sieć znów odpowiada (Ping: ${latestPingMs} ms).`,
-      'good',
-      'net-restored'
-    );
+    offlineSince = 0;
+    activeAlerts.delete('net-lost');
+    dismissedAlerts.delete('net-lost');
+    if (!wasDismissed && !resolvedToShow) {
+      resolvedToShow = {
+        id: 'net-lost',
+        status: 'resolved',
+        level: 'good',
+        priority: 70,
+        title: isEn ? '✅ Internet Restored' : '✅ Internet przywrócony',
+        body: isEn
+          ? `Online again (Ping ${latestPingMs} ms · outage ${formatAlertDuration(duration, true)}).`
+          : `Sieć znów odpowiada (Ping ${latestPingMs} ms · przerwa ${formatAlertDuration(duration, false)}).`,
+        meta: formatClockTime(now),
+        culprit: null,
+        action: { tab: 'network', label: isEn ? 'Network →' : 'Sieć →' },
+        startedAt: started,
+        updatedAt: now,
+        resolvedAt: now,
+        autoHideMs: 10_000,
+        timestamp: now,
+      };
+    }
+  }
+
+  // Push highest-priority active live alert, or a newly resolved / info alert if no higher-priority live alert is shown
+  const topActive = getTopVisibleActiveAlert();
+  if (topActive) {
+    pushSmartAlert(app, topActive);
+  } else if (resolvedToShow) {
+    pushSmartAlert(app, resolvedToShow);
+  } else if (infoToShow) {
+    pushSmartAlert(app, infoToShow);
   }
 }
 
@@ -1133,14 +1645,35 @@ function updateTrayMenu(app, snapshot) {
     const isEn = appLang === 'en';
     const cpuPct = Math.round(snapshot?.cpu?.totalPercent || 0);
     const ramPct = Math.round(snapshot?.memory?.percent || 0);
+    const maxTemp = Math.round(
+      Math.max(
+        snapshot?.temps?.maxDie || 0,
+        snapshot?.temps?.cpu || 0,
+        snapshot?.temps?.gpu || 0
+      )
+    );
+    const activeAlert = getTopVisibleActiveAlert();
+    const hasCritAlert = Boolean(activeAlert && activeAlert.level === 'crit');
     // U+2007 (FIGURE SPACE) has the exact same pixel width as digits (0-9) in macOS SF font.
     // Fixed 2-digit padding prevents menu bar width jumping/jittering every second.
     const cpuStr = String(Math.min(99, Math.max(0, cpuPct))).padStart(2, '\u2007');
     const ramStr = String(Math.min(99, Math.max(0, ramPct))).padStart(2, '\u2007');
+    const tempStr = maxTemp > 0 ? `${maxTemp}°` : '--°';
+    const alertPrefix = hasCritAlert ? '⚠ ' : '';
+
+    let trayTitle = `${alertPrefix}CPU ${cpuStr}% · RAM ${ramStr}%`;
+    if (trayDisplayMode === 'cpu-temp') {
+      trayTitle = `${alertPrefix}CPU ${cpuStr}% · ${tempStr}`;
+    } else if (trayDisplayMode === 'icon-only') {
+      trayTitle = hasCritAlert ? '⚠' : '';
+    }
+
     app.tray.set({
-      title: `CPU ${cpuStr}% · RAM ${ramStr}%`,
-      icon: 'sf:gauge.with.dots.needle.67percent',
-      tooltip: 'Latata.Hub — macOS System Monitor',
+      title: trayTitle,
+      icon: hasCritAlert ? 'sf:exclamationmark.triangle.fill' : 'sf:gauge.with.dots.needle.67percent',
+      tooltip: hasCritAlert && activeAlert?.title
+        ? `Latata.Hub — ${activeAlert.title}`
+        : 'Latata.Hub — macOS System Monitor',
       menu: [
         { id: 'show', label: isEn ? 'Show / Focus Latata.Hub (⌘⇧L)' : 'Pokaż Latata.Hub (⌘⇧L)' },
         {
@@ -1173,10 +1706,11 @@ function updateTrayMenu(app, snapshot) {
 }
 
 export const api = {
-  async uiHello({ visible = true } = {}, _app) {
+  async uiHello({ visible = true } = {}, app) {
     lastUiHeartbeatAt = Date.now();
     uiVisible = Boolean(visible);
     resetUiPushCache();
+    syncActiveAlertToUi(app);
     return {
       ok: true,
       desktopWidgetMode,
@@ -1185,6 +1719,63 @@ export const api = {
       tooltipsEnabled,
       autostartEnabled,
       autostartRequiresApproval,
+      activeAlert: getTopVisibleActiveAlert(),
+    };
+  },
+
+  async dismissAlert({ id = '' } = {}, app) {
+    const key = String(id || '').trim();
+    if (key) {
+      const existing = activeAlerts.get(key);
+      dismissedAlerts.set(key, {
+        dismissedAt: Date.now(),
+        value: existing?.currentValue || 0,
+      });
+    }
+    if (!syncActiveAlertToUi(app)) {
+      pushSmartAlertClear(app, key || null);
+    }
+    return { ok: true, dismissedId: key || null };
+  },
+
+  async setActiveView({ tab = 'dashboard', sub = 'top-cpu' } = {}, _app) {
+    activeUiTab = String(tab || 'dashboard');
+    activeUiProcsSub = String(sub || 'top-cpu');
+    if (activeUiTab === 'procs' && activeUiProcsSub === 'dev') {
+      lastPortsScanAt = 0; // force fresh TCP socket scan on next tick
+    }
+    return { ok: true, tab: activeUiTab, sub: activeUiProcsSub };
+  },
+
+  async setAlertConfig({ thermalProfile, batt80Enabled, trayMode } = {}, app) {
+    if (thermalProfile === 'quiet') {
+      alertThermalThresholdC = 92;
+      alertThermalResolveC = 84;
+      alertThermalEscalateC = 99;
+    } else if (thermalProfile === 'aggressive') {
+      alertThermalThresholdC = 80;
+      alertThermalResolveC = 73;
+      alertThermalEscalateC = 90;
+    } else if (thermalProfile === 'standard') {
+      alertThermalThresholdC = 85;
+      alertThermalResolveC = 78;
+      alertThermalEscalateC = 95;
+    }
+    if (typeof batt80Enabled === 'boolean') {
+      alertBatt80Enabled = batt80Enabled;
+    }
+    if (trayMode === 'cpu-ram' || trayMode === 'cpu-temp' || trayMode === 'icon-only') {
+      trayDisplayMode = trayMode;
+      if (latestTelemetrySnapshot) {
+        updateTrayMenu(app, latestTelemetrySnapshot);
+      }
+    }
+    return {
+      ok: true,
+      thermalThresholdC: alertThermalThresholdC,
+      thermalResolveC: alertThermalResolveC,
+      batt80Enabled: alertBatt80Enabled,
+      trayMode: trayDisplayMode,
     };
   },
 
@@ -1214,6 +1805,9 @@ export const api = {
     try {
       if (latestTelemetrySnapshot) {
         updateTrayMenu(app, latestTelemetrySnapshot);
+        if (activeAlerts.size > 0) {
+          checkSmartAlerts(latestTelemetrySnapshot, app);
+        }
       } else {
         const snap = await collectTelemetry(app);
         updateTrayMenu(app, snap);

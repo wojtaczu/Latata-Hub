@@ -33,7 +33,7 @@
 
 Pre-compiled standalone builds for **Apple Silicon (macOS 12 Monterey or newer, M1/M2/M3/M4)** are available on GitHub Releases:
 
-[![Download Latata.Hub](https://img.shields.io/badge/Download-Latata.Hub_v1.5.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
+[![Download Latata.Hub](https://img.shields.io/badge/Download-Latata.Hub_v1.6.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
 
 1. Download [`Latata.Hub-macos-arm64.zip`](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip).
 2. Unpack and drag `Latata.Hub.app` into your `/Applications` folder.
@@ -56,12 +56,14 @@ Pre-compiled standalone builds for **Apple Silicon (macOS 12 Monterey or newer, 
 ## ✨ Features
 
 - **Apple-Style Status Rings**: Real-time circular gauges for CPU, RAM, GPU, and Wi-Fi signal.
-- **Network & Wi-Fi Diagnostics**: 3-mode Cloudflare Speedtest (`Quick`, `Standard`, `15s Stress Test`) measuring **Download + Upload**, recent test history, Ping & Jitter (`±ms`), Wi-Fi SSID & standard (`Wi-Fi 6`), RSSI/Noise/SNR, Gateway IP, DNS server, and session traffic counters.
-- **Battery & Peripheral Telemetry**: Live status for internal MacBook battery and connected Bluetooth accessories (AirPods, Magic Mouse, Trackpad, Keyboards).
-- **Disk Capacity & Storage Explorer**: Fast disk space analyzer with drill-down + parent-folder (`↑ Up`) navigation and safe scanning for largest directories and files.
-- **Smart Cleaner**: Safely clean user app caches, system logs, stale (>24h) temp files, DNS cache (`dscacheutil`), and Trash (with confirmation).
-- **Top 10 Processes & Localhost Port Inspector**: Live search filter, native macOS app icons, 1-Click Process Kill (with PID recycling protection), Docker daemon status, and 1-click browser launch (`🌐`) for localhost dev ports.
-- **Quiet In-App Alerts, Global Shortcut (`⌘⇧L`) & Window Memory**: Non-intrusive in-app alert banners (thermals, memory pressure, battery, network), persistent window placement, and instant global show/hide hotkey.
+- **Live Smart Alerts, 24h Incident Log & Menu Bar Warnings**: Real-time `LIVE` alerts with hysteresis, elapsed duration, peak reading, daily max temperature, culprit process tracking (1-click jump & filter), auto-resolve, snooze, and dynamic warning tray icon (`⚠`).
+- **Settings Drawer & Shortcuts (`⌘1–6`, `⌘F`, `Esc`, `R`)**: Unified `⚙️` panel with language (`PL/EN`), tooltips, Launch at Login, thermal profiles (`80°/85°/92°`), `80%` battery alert toggle, and customizable tray mode (`CPU·RAM`, `CPU·°C`, `Icon`).
+- **Smart Cleaner with Preview & Honest DNS Flush**: Safely clean app caches (with expandable top-5 folder preview covering `~/Library/Caches` & `Application Support`), dev caches, logs, stale (>24h) temp files, Trash (with confirmation), and `Flush DNS` (`dscacheutil`).
+- **Network & Wi-Fi Diagnostics**: 3-mode Cloudflare Speedtest (`Quick`, `Standard`, `15s Stress Test`) measuring **Download + Upload**, history with **SSID/band context & `%` delta**, Ping & Jitter (`±ms`), Wi-Fi standard (`Wi-Fi 6`), RSSI/Noise/SNR, Gateway IP, DNS server, and session traffic counters.
+- **Top 10 Processes, Safe Kill & Port Inspector**: Live search filter, native macOS app icons, 2-step confirmation for critical/high-RAM processes (plus `⌥ Option`-click force kill), on-demand TCP port scanning (`macmon --no-ports` for lower CPU), Docker status, and 1-click browser launch (`🌐`).
+- **Battery, Energy Draw & Adaptive Bluetooth**: Live MacBook battery health, top-3 active CPU energy draw list, and adaptive Bluetooth accessory ring slots that collapse automatically when no BT devices are connected.
+- **Global Shortcut (`⌘⇧L`) & Window Memory**: Persistent window placement, active tab memory, real `liveDot` freshness indicator, and instant show/hide hotkey.
+- **Changelog**: See [CHANGELOG.md](CHANGELOG.md) for full release notes.
 - **Interactive Tooltip Engine**: Informative floating dark-glass tooltips with a quick titlebar `[ 💡 ON / OFF ]` toggle.
 - **Bilingual Interface**: Seamless one-click switching between English (`[ 🇬🇧 EN ]`) and Polish (`[ 🇵🇱 PL ]`) with persistent language selection.
 - **Window Management & Pinning**:

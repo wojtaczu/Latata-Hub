@@ -172,6 +172,11 @@ const I18N = {
     langToggle: '🇬🇧 EN',
     langToggleTitle: 'Przełącz język na angielski (Switch to English)',
     liveDotTitle: 'Połączono z backendem txiki.js',
+    liveDotStaleTitle: (sec) => `Opóźnione dane z macmon (${sec}s temu)`,
+    liveDotErrorTitle: 'Brak świeżych danych z macmon / backendu',
+    killConfirmLabel: 'Tak?',
+    killSystemWarn: (name, pid) => `⚠️ Proces systemowy: ${name} (PID ${pid}) — kliknij 2× aby zakończyć`,
+    diskTimeoutPartial: '⏱ Skan przerwany po 10s — pokazuję częściowe wyniki. Wejdź w mniejszy podfolder.',
     tooltipsOnTitle: 'Wskazówki (Tooltipy): Włączone (kliknij, aby wyłączyć)',
     tooltipsOffTitle: 'Wskazówki (Tooltipy): Wyłączone (kliknij, aby włączyć)',
     caffeinateOnTitle: 'Tryb Caffeinate: AKTYWNY (Mac i ekran nie zasną — kliknij, aby wyłączyć)',
@@ -182,6 +187,26 @@ const I18N = {
     expand: 'Rozwiń',
     collapse: 'Zwiń',
     compactTitle: 'Dopasowany rozmiar (356×548) / Pełna kolumna (356×760)',
+    settingsBtnTitle: 'Ustawienia i preferencje',
+    settingsTitle: '⚙️ Ustawienia',
+    lblSetLang: 'Język / Language',
+    lblSetTooltips: 'Podpowiedzi (Tooltipy)',
+    lblSetAutostart: 'Start przy logowaniu',
+    lblSetThermalProfile: 'Profil alertów temp.',
+    lblSetBatt80: 'Alert ładowania 80%',
+    settingsShortcutsHint: '⌘1–6 zakładki • ⌘F filtr • R odśwież • Esc zamknij',
+    thermalProfileQuietTitle: 'Cichy (próg 92°C — np. MacBook Air)',
+    thermalProfileStdTitle: 'Standard (próg 85°C)',
+    thermalProfileAggTitle: 'Wczesny (próg 80°C)',
+    lblSetTrayMode: 'Pasek menu (Tray)',
+    incidentsBtnTitle: 'Historia incydentów (24h)',
+    incidentsTitle: '🕘 Historia incydentów (24h)',
+    incidentsClear: 'Wyczyść',
+    incidentsEmpty: 'Brak zapisanych incydentów w ostatnich 24h.',
+    powerDrainHeader: '⚡ Top obciążenie energii (CPU)',
+    powerDrainCols: 'Proces • % CPU',
+    tempPeakPrefix: 'max',
+    junkExpandTitle: 'Pokaż największe katalogi w tej kategorii',
 
     tabHome: '🏠 Home',
     tabHomeTitle: 'Home — podsumowanie Maca, kółka i baterie',
@@ -250,8 +275,8 @@ const I18N = {
     autostartOff: 'Wył.',
     autostartApproval: 'Zatwierdź',
     autostartApprovalHint: 'Wymaga zatwierdzenia w Ustawieniach systemowych → Ogólne → Elementy logowania',
-    homeCleanRamBtn: '🧹 Odśwież RAM i DNS',
-    homeCleanRamTitle: 'Odświeżenie pamięci podręcznej DNS (dscacheutil) i aktualizacja stanu pamięci RAM',
+    homeCleanRamBtn: '🌐 Odśwież DNS',
+    homeCleanRamTitle: 'Odświeża pamięć podręczną DNS (dscacheutil). System macOS sam zarządza buforami RAM.',
     homeProcsBtn: '⚡ Procesy',
     homeCleanerBtn: '🔍 Smart Cleaner',
     supportHeader: 'Podoba Ci się Latata.Hub? Wesprzyj twórcę!',
@@ -287,11 +312,11 @@ const I18N = {
     ramLegendApp: 'App:',
     ramLegendSys: 'Sys:',
     ramLegendComp: 'Komp:',
-    ramCleanStatusDefault: 'Optymalizacja pamięci podręcznej i DNS',
-    ramCleanBtn: '🧹 Wyczyść RAM i DNS',
-    ramCleanBtnTitle: 'Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież bufory RAM',
+    ramCleanStatusDefault: 'Odświeżanie pamięci podręcznej DNS (macOS sam zarządza RAM)',
+    ramCleanBtn: '🌐 Odśwież DNS',
+    ramCleanBtnTitle: 'Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież podgląd RAM',
     ramCleanRunning: 'Odświeżanie...',
-    ramCleanDone: (free) => `Odświeżono DNS! Wolny RAM: ${free}`,
+    ramCleanDone: (free) => `Odświeżono DNS • aktualnie wolne: ${free}`,
     ramCleanError: 'Błąd podczas odświeżania DNS',
 
     netTitle: 'Prędkość Internetu',
@@ -381,7 +406,8 @@ const I18N = {
     diskParentBtn: '↑ W górę',
     diskParentTitle: 'Wróć poziom wyżej',
     homeFolderDisplay: '~ (Katalog domowy)',
-    alertDismissTitle: 'Zamknij alert',
+    alertDismissTitle: 'Zamknij alert (wycisza ten incydent)',
+    alertCulpritPrefix: 'Winowajca:',
 
     diskTitle: (name) => `Dysk (${name}) & Pojemność`,
     diskOccupied: 'zajęte',
@@ -431,10 +457,10 @@ const I18N = {
     cleanerSuccess: (freed, items) => `✅ Oczyszczono ${freed} (${items} elementów)!`,
     cleanerSuccessNoBytes: (items) => `✅ Wyczyszczono (${items} elementów + cache DNS)!`,
     cleanerError: 'Błąd podczas czyszczenia wybranych kategorii',
-    cleanerDnsDesc: 'Szybkie czyszczenie pamięci podręcznej DNS i buforów',
+    cleanerDnsDesc: 'Szybkie odświeżenie pamięci podręcznej DNS (dscacheutil)',
 
     catCachesTitle: 'Pamięć podręczna aplikacji',
-    catCachesSub: '~/Library/Caches (bufory aplikacji)',
+    catCachesSub: '~/Library/Caches + App Support (Brave/Chrome/Discord/VS Code/Spotify)',
     catDevTitle: 'Cache deweloperski i pakietów',
     catDevSub: 'npm, pip, Homebrew, Xcode DerivedData',
     catLogsTitle: 'Logi i raporty błędów',
@@ -448,6 +474,11 @@ const I18N = {
     langToggle: '🇵🇱 PL',
     langToggleTitle: 'Switch language to Polish (Przełącz na polski)',
     liveDotTitle: 'Connected to txiki.js backend',
+    liveDotStaleTitle: (sec) => `Delayed telemetry from macmon (${sec}s ago)`,
+    liveDotErrorTitle: 'No fresh data from macmon / backend',
+    killConfirmLabel: 'Sure?',
+    killSystemWarn: (name, pid) => `⚠️ System process: ${name} (PID ${pid}) — click twice to terminate`,
+    diskTimeoutPartial: '⏱ Scan stopped after 10s — showing partial results. Drill into a smaller subfolder.',
     tooltipsOnTitle: 'Tips & Tooltips: ON (click to disable)',
     tooltipsOffTitle: 'Tips & Tooltips: OFF (click to enable)',
     caffeinateOnTitle: 'Caffeinate Mode: ACTIVE (Mac & screen won\'t sleep — click to disable)',
@@ -458,6 +489,26 @@ const I18N = {
     expand: 'Expand',
     collapse: 'Collapse',
     compactTitle: 'Compact widget (356×548) / Full column (356×760)',
+    settingsBtnTitle: 'Settings & Preferences',
+    settingsTitle: '⚙️ Settings',
+    lblSetLang: 'Language / Język',
+    lblSetTooltips: 'Tips & Tooltips',
+    lblSetAutostart: 'Launch at Login',
+    lblSetThermalProfile: 'Thermal alert profile',
+    lblSetBatt80: '80% charge alert',
+    settingsShortcutsHint: '⌘1–6 tabs • ⌘F filter • R refresh • Esc close',
+    thermalProfileQuietTitle: 'Quiet (92°C threshold — e.g. MacBook Air)',
+    thermalProfileStdTitle: 'Standard (85°C threshold)',
+    thermalProfileAggTitle: 'Early (80°C threshold)',
+    lblSetTrayMode: 'Menu bar (Tray)',
+    incidentsBtnTitle: 'Incident log (24h)',
+    incidentsTitle: '🕘 Incident Log (24h)',
+    incidentsClear: 'Clear',
+    incidentsEmpty: 'No recorded incidents in the last 24h.',
+    powerDrainHeader: '⚡ Top Energy Draw (CPU)',
+    powerDrainCols: 'Process • % CPU',
+    tempPeakPrefix: 'peak',
+    junkExpandTitle: 'Preview largest folders in this category',
 
     tabHome: '🏠 Home',
     tabHomeTitle: 'Home — Mac overview, status rings & batteries',
@@ -526,8 +577,8 @@ const I18N = {
     autostartOff: 'OFF',
     autostartApproval: 'Approve',
     autostartApprovalHint: 'Requires approval in System Settings → General → Login Items',
-    homeCleanRamBtn: '🧹 Flush RAM & DNS',
-    homeCleanRamTitle: 'Flush DNS cache (dscacheutil) and update RAM buffers',
+    homeCleanRamBtn: '🌐 Flush DNS',
+    homeCleanRamTitle: 'Flushes DNS cache (dscacheutil). macOS manages RAM buffers automatically.',
     homeProcsBtn: '⚡ Processes',
     homeCleanerBtn: '🔍 Smart Cleaner',
     supportHeader: 'Enjoying Latata.Hub? Support the creator!',
@@ -563,11 +614,11 @@ const I18N = {
     ramLegendApp: 'App:',
     ramLegendSys: 'Sys:',
     ramLegendComp: 'Comp:',
-    ramCleanStatusDefault: 'Cache optimization & DNS cache flush',
-    ramCleanBtn: '🧹 Flush RAM & DNS',
-    ramCleanBtnTitle: 'Flush DNS cache (dscacheutil) and refresh RAM buffers',
+    ramCleanStatusDefault: 'DNS cache flush (macOS manages RAM automatically)',
+    ramCleanBtn: '🌐 Flush DNS',
+    ramCleanBtnTitle: 'Flush DNS cache (dscacheutil) and refresh RAM readout',
     ramCleanRunning: 'Flushing...',
-    ramCleanDone: (free) => `DNS flushed! Free RAM: ${free}`,
+    ramCleanDone: (free) => `DNS flushed • free RAM: ${free}`,
     ramCleanError: 'Error flushing DNS cache',
 
     netTitle: 'Internet Speed',
@@ -657,7 +708,8 @@ const I18N = {
     diskParentBtn: '↑ Up',
     diskParentTitle: 'Go up one folder',
     homeFolderDisplay: '~ (Home folder)',
-    alertDismissTitle: 'Dismiss alert',
+    alertDismissTitle: 'Dismiss alert (snoozes this episode)',
+    alertCulpritPrefix: 'Culprit:',
 
     diskTitle: (name) => `Disk (${name}) & Capacity`,
     diskOccupied: 'used',
@@ -707,10 +759,10 @@ const I18N = {
     cleanerSuccess: (freed, items) => `✅ Cleaned ${freed} (${items} items)!`,
     cleanerSuccessNoBytes: (items) => `✅ Cleaned (${items} items + DNS cache)!`,
     cleanerError: 'Error cleaning selected categories',
-    cleanerDnsDesc: 'Quick DNS cache flush & buffer release',
+    cleanerDnsDesc: 'Quick DNS cache flush (dscacheutil)',
 
     catCachesTitle: 'App Caches',
-    catCachesSub: '~/Library/Caches (application buffers)',
+    catCachesSub: '~/Library/Caches + App Support (Brave/Chrome/Discord/VS Code/Spotify)',
     catDevTitle: 'Developer & Package Cache',
     catDevSub: 'npm, pip, Homebrew, Xcode DerivedData',
     catLogsTitle: 'Logs & Crash Reports',
@@ -745,6 +797,27 @@ function setLanguage(lang) {
   if ($('liveDot')) $('liveDot').title = t('liveDotTitle');
   if ($('btnPin')) $('btnPin').title = t('pinTitle');
   if ($('btnCompact')) $('btnCompact').title = t('compactTitle');
+  if ($('btnSettings')) $('btnSettings').title = t('settingsBtnTitle');
+  if ($('settingsTitle')) $('settingsTitle').textContent = t('settingsTitle');
+  if ($('lblSetLang')) $('lblSetLang').textContent = t('lblSetLang');
+  if ($('lblSetTooltips')) $('lblSetTooltips').textContent = t('lblSetTooltips');
+  if ($('lblSetAutostart')) $('lblSetAutostart').textContent = t('lblSetAutostart');
+  if ($('lblSetThermalProfile')) $('lblSetThermalProfile').textContent = t('lblSetThermalProfile');
+  if ($('lblSetBatt80')) $('lblSetBatt80').textContent = t('lblSetBatt80');
+  if ($('lblSetTrayMode')) $('lblSetTrayMode').textContent = t('lblSetTrayMode');
+  if ($('btnIncidents')) $('btnIncidents').title = t('incidentsBtnTitle');
+  if ($('incidentsTitle')) $('incidentsTitle').textContent = t('incidentsTitle');
+  if ($('btnClearIncidents')) $('btnClearIncidents').textContent = t('incidentsClear');
+  if ($('powerDrainHeaderLabel')) $('powerDrainHeaderLabel').textContent = t('powerDrainHeader');
+  if ($('powerDrainCols')) $('powerDrainCols').textContent = t('powerDrainCols');
+  renderIncidentsLog();
+  if ($('settingsShortcutsHint')) $('settingsShortcutsHint').textContent = t('settingsShortcutsHint');
+  const qProf = document.querySelector('[data-thermal-profile="quiet"]');
+  if (qProf) qProf.title = t('thermalProfileQuietTitle');
+  const sProf = document.querySelector('[data-thermal-profile="standard"]');
+  if (sProf) sProf.title = t('thermalProfileStdTitle');
+  const aProf = document.querySelector('[data-thermal-profile="aggressive"]');
+  if (aProf) aProf.title = t('thermalProfileAggTitle');
 
   const isPinned = $('btnPin')?.classList.contains('active');
   if ($('layerLabel') && typeof isPinned === 'boolean') {
@@ -799,7 +872,6 @@ function setLanguage(lang) {
   if (stripItems[0]) stripItems[0].title = t('stripDownTitle');
   if (stripItems[1]) stripItems[1].title = t('stripUpTitle');
   if (stripItems[2]) stripItems[2].title = t('stripPingTitle');
-  if (stripItems[3]) stripItems[3].title = t('stripBattTitle');
   const stripDisk = $('stripDiskItem');
   if (stripDisk) stripDisk.title = t('stripDiskTitle');
   const stripPorts = $('stripPortsItem');
@@ -809,9 +881,6 @@ function setLanguage(lang) {
   if (glanceLabels[0]) glanceLabels[0].textContent = t('glanceMac');
   if (glanceLabels[1]) glanceLabels[1].textContent = t('glanceUptime');
   if (glanceLabels[2]) glanceLabels[2].textContent = t('glanceNet');
-  if (glanceLabels[3]) glanceLabels[3].textContent = t('glanceTooltips');
-  const btnHomeTips = $('btnHomeToggleTooltips');
-  if (btnHomeTips) btnHomeTips.title = t('glanceTooltipsTitle');
 
   const chips = document.querySelectorAll('.home-chips-grid .home-chip');
   if (chips[0]) {
@@ -880,6 +949,9 @@ function setLanguage(lang) {
   }
   const ramCleanStatus = $('ramCleanStatus');
   if (ramCleanStatus) ramCleanStatus.textContent = t('ramCleanStatusDefault');
+  if ($('lblRamLegendApp')) $('lblRamLegendApp').textContent = t('ramLegendApp');
+  if ($('lblRamLegendSys')) $('lblRamLegendSys').textContent = t('ramLegendSys');
+  if ($('lblRamLegendComp')) $('lblRamLegendComp').textContent = t('ramLegendComp');
 
   const secNetH2 = document.querySelector('#sec-net h2');
   if (secNetH2) secNetH2.textContent = t('netTitle');
@@ -949,6 +1021,21 @@ function setLanguage(lang) {
 
   const diskUsageH2 = document.querySelector('#diskUsageBlock h2');
   if (diskUsageH2) diskUsageH2.textContent = t('diskUsageTitle');
+  const secDiskH2 = document.querySelector('#sec-disk > .card-header h2');
+  if (secDiskH2) {
+    const dName = $('diskName')?.textContent || 'Macintosh HD';
+    secDiskH2.innerHTML = `${esc(t('diskTitle', '__DISK_NAME__'))}`.replace('__DISK_NAME__', `<span id="diskName">${esc(dName)}</span>`);
+  }
+  const diskMetaPairs = document.querySelectorAll('#sec-disk > .stat-hero-row .meta-pair span');
+  if (diskMetaPairs[0]) diskMetaPairs[0].textContent = t('diskTemp');
+  if (diskMetaPairs[1]) diskMetaPairs[1].textContent = t('diskUptime');
+  const diskSubCols = document.querySelectorAll('#diskUsageBlock .disk-sub-header .top-procs-cols');
+  if (diskSubCols[0]) diskSubCols[0].textContent = t('diskDirsCols');
+  if (diskSubCols[1]) diskSubCols[1].textContent = t('diskFilesCols');
+  const cleanerStatusEl = $('cleanerStatusText');
+  if (cleanerStatusEl && !isCleaningOrScanning && !pendingCleanConfirm) {
+    cleanerStatusEl.textContent = t('cleanerPrompt');
+  }
   const scopeBtns = document.querySelectorAll('.disk-scope-pills [data-disk-scope]');
   if (scopeBtns[0]) scopeBtns[0].textContent = t('diskScopeHome');
   if (scopeBtns[1]) scopeBtns[1].textContent = t('diskScopeApps');
@@ -1014,9 +1101,116 @@ function applyWindowModeUI(desktopWidgetMode, compactMode) {
   }
 }
 
-let currentFilter = 'dashboard';
-let procsSub = 'top-cpu';
+const VALID_TABS = new Set(['dashboard', 'procs', 'disk', 'cleaner', 'network', 'sensors']);
+const VALID_PROCS_SUBS = new Set(['top-cpu', 'top-ram', 'dev']);
+let currentFilter = (() => {
+  const saved = localStorage.getItem('latata_active_tab');
+  return saved && VALID_TABS.has(saved) ? saved : 'dashboard';
+})();
+let procsSub = (() => {
+  const saved = localStorage.getItem('latata_procs_sub');
+  return saved && VALID_PROCS_SUBS.has(saved) ? saved : 'top-cpu';
+})();
 let procsSearchQuery = '';
+const expandedJunkCats = new Set();
+const DAILY_PEAK_KEY = 'latata_daily_peak_temp';
+const INCIDENT_LOG_KEY = 'latata_incident_log';
+const recordedIncidentKeys = new Set();
+
+function getTodayDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function updateDailyPeakTemp(val) {
+  const num = Number(val) || 0;
+  if (num <= 0) return null;
+  const today = getTodayDateKey();
+  let peak = null;
+  try {
+    const raw = localStorage.getItem(DAILY_PEAK_KEY);
+    peak = raw ? JSON.parse(raw) : null;
+  } catch (_) {}
+  if (!peak || peak.date !== today || num > (Number(peak.value) || 0)) {
+    const nowD = new Date();
+    const time = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
+    peak = { date: today, value: Math.round(num * 10) / 10, time };
+    try {
+      localStorage.setItem(DAILY_PEAK_KEY, JSON.stringify(peak));
+    } catch (_) {}
+  }
+  return peak;
+}
+
+function loadIncidentLog() {
+  try {
+    const raw = localStorage.getItem(INCIDENT_LOG_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    return Array.isArray(list) ? list.filter((it) => (Number(it?.ts) || 0) >= cutoff).slice(0, 20) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveIncidentEntry(alert) {
+  if (!alert || !alert.id || !alert.title) return;
+  const dedupKey = `${alert.id}:${alert.status}:${alert.startedAt || alert.timestamp || ''}`;
+  if (recordedIncidentKeys.has(dedupKey)) return;
+  recordedIncidentKeys.add(dedupKey);
+  if (recordedIncidentKeys.size > 100) {
+    const first = recordedIncidentKeys.values().next().value;
+    if (first !== undefined) recordedIncidentKeys.delete(first);
+  }
+  const nowD = new Date(alert.timestamp || Date.now());
+  const time = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
+  const list = loadIncidentLog();
+  list.unshift({
+    id: alert.id,
+    level: alert.level || 'warn',
+    status: alert.status || 'info',
+    title: alert.title,
+    body: alert.body || '',
+    culprit: alert.culprit?.name || '',
+    time,
+    ts: Number(alert.timestamp) || Date.now(),
+  });
+  try {
+    localStorage.setItem(INCIDENT_LOG_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch (_) {}
+  renderIncidentsLog();
+}
+
+function renderIncidentsLog() {
+  const list = loadIncidentLog();
+  const badge = $('incidentsBadge');
+  if (badge) {
+    badge.textContent = String(list.length);
+    badge.hidden = list.length === 0;
+  }
+  const container = $('incidentsList');
+  if (!container) return;
+  if (list.length === 0) {
+    container.innerHTML = `<div class="port-empty">${esc(t('incidentsEmpty'))}</div>`;
+    return;
+  }
+  container.innerHTML = list
+    .map(
+      (it) => `
+      <div class="incident-row">
+        <span class="inc-dot ${esc(it.level)}"></span>
+        <div class="inc-meta">
+          <span class="inc-title">${esc(it.title)}</span>
+          <span class="inc-sub">${esc(it.body)}${it.culprit ? ` · ${esc(it.culprit)}` : ''}</span>
+        </div>
+        <span class="inc-time">${esc(it.time || '')}</span>
+      </div>`
+    )
+    .join('');
+}
+
+let alertTrayMode = localStorage.getItem('latata_tray_mode') || 'cpu-ram';
+
 const selectedJunkCats = new Set(['caches', 'dev', 'logs']);
 let pendingCleanConfirm = false;
 let cleanConfirmTimer = null;
@@ -1141,10 +1335,14 @@ function renderDiskUsage(usage) {
 
   if (dirsEl) {
     if (dirs.length === 0) {
-      dirsEl.innerHTML = `<div class="port-empty">${esc(t('diskDirsEmpty'))}</div>`;
+      const partialNote = usage.timedOut ? `<div class="disk-timeout-note">${esc(t('diskTimeoutPartial'))}</div>` : '';
+      dirsEl.innerHTML = `${partialNote}<div class="port-empty">${esc(t('diskDirsEmpty'))}</div>`;
     } else {
+      const partialNote = usage.timedOut ? `<div class="disk-timeout-note">${esc(t('diskTimeoutPartial'))}</div>` : '';
       const maxDirB = Math.max(1024, ...dirs.map((d) => Number(d.bytes) || 0));
-      dirsEl.innerHTML = dirs
+      dirsEl.innerHTML =
+        partialNote +
+        dirs
         .map((d, idx) => {
           const b = Number(d.bytes) || 0;
           const barW = Math.min(100, Math.max(3, (b / maxDirB) * 100));
@@ -1269,21 +1467,38 @@ function renderJunkCleaner(junk) {
       const localized = catKeyMap[c.id];
       const title = localized ? t(localized.title) : c.title;
       const sub = localized ? (c.id === 'trash' ? t(localized.sub, c.count || 0) : t(localized.sub)) : c.subtitle;
+      const previewItems = Array.isArray(c.items) ? c.items.filter((it) => Number(it.bytes) > 0) : [];
+      const hasPreview = previewItems.length > 0;
+      const isExpanded = expandedJunkCats.has(c.id);
+      const expandBtn = hasPreview
+        ? `<button class="junk-expand-btn" type="button" data-expand-junk="${esc(c.id)}" title="${esc(t('junkExpandTitle'))}">${isExpanded ? '▴' : '▾'}</button>`
+        : '';
+      const previewHtml = hasPreview
+        ? `<div class="junk-preview-list" ${isExpanded ? '' : 'hidden'}>${previewItems
+            .map(
+              (it) => `<div class="junk-preview-row"><span class="junk-preview-name">${esc(it.name)}</span><span class="junk-preview-size">${esc(fmtDiskBytes(it.bytes, 1))}</span></div>`
+            )
+            .join('')}</div>`
+        : '';
       return `
-      <label class="proc-row junk-row" data-junk-id="${esc(c.id)}">
-        <div class="proc-bar-bg ram-bar" style="width: ${barW.toFixed(1)}%"></div>
-        <div class="proc-left">
-          <input type="checkbox" class="junk-check" data-junk-check="${esc(c.id)}" ${checked} />
-          <span class="proc-icon-fallback">${junkCatIcon(c.id)}</span>
-          <div class="junk-text-wrap">
-            <span class="proc-name">${esc(title)}</span>
-            <span class="junk-sub" title="${esc(sub)}">${esc(sub)}</span>
+      <div class="junk-cat-wrap">
+        <label class="proc-row junk-row" data-junk-id="${esc(c.id)}">
+          <div class="proc-bar-bg ram-bar" style="width: ${barW.toFixed(1)}%"></div>
+          <div class="proc-left">
+            <input type="checkbox" class="junk-check" data-junk-check="${esc(c.id)}" ${checked} />
+            <span class="proc-icon-fallback">${junkCatIcon(c.id)}</span>
+            <div class="junk-text-wrap">
+              <span class="proc-name">${esc(title)}</span>
+              <span class="junk-sub" title="${esc(sub)}">${esc(sub)}</span>
+            </div>
           </div>
-        </div>
-        <div class="proc-right">
-          <span class="proc-primary" style="color: ${valColor}">${esc(fmtDiskBytes(b, 1))}</span>
-        </div>
-      </label>`;
+          <div class="proc-right">
+            <span class="proc-primary" style="color: ${valColor}">${esc(fmtDiskBytes(b, 1))}</span>
+            ${expandBtn}
+          </div>
+        </label>
+        ${previewHtml}
+      </div>`;
     })
     .join('');
 }
@@ -1361,6 +1576,61 @@ const frontendIconCache = new Map();
 let hasCompletedFirstRender = false;
 let lastHeartbeatSentAt = 0;
 let lastTelemetryReceivedAt = Date.now();
+let lastMacmonFreshAt = 0;
+let diskScanUiSeq = 0;
+
+const CRITICAL_SYSTEM_PROCS = new Set([
+  'windowserver',
+  'kernel_task',
+  'launchd',
+  'finder',
+  'dock',
+  'loginwindow',
+  'coreservicesuiagent',
+  'cfprefsd',
+  'mds',
+  'mds_stores',
+  'mdnsresponder',
+  'syspolicyd',
+  'tccd',
+  'usereventagent',
+  'bluetoothd',
+  'airportd',
+  'coreaudiod',
+]);
+
+function isCriticalProcess(name) {
+  return CRITICAL_SYSTEM_PROCS.has(String(name || '').trim().toLowerCase());
+}
+
+function needsKillConfirm(name, memBytes = 0) {
+  return isCriticalProcess(name) || Number(memBytes) >= 500 * 1024 * 1024;
+}
+
+function updateLiveDotUI(macmonOk = null, macmonAgeMs = null) {
+  const dot = $('liveDot');
+  if (!dot) return;
+  const now = Date.now();
+  if (macmonOk === true) {
+    lastMacmonFreshAt = now;
+  }
+  const ageMs = typeof macmonAgeMs === 'number'
+    ? macmonAgeMs
+    : (lastMacmonFreshAt > 0 ? Math.max(0, now - lastMacmonFreshAt) : (now - lastTelemetryReceivedAt));
+  const ageSec = Math.max(1, Math.round(ageMs / 1000));
+
+  dot.classList.remove('ok', 'stale', 'error');
+  if (ageMs > 15_000) {
+    dot.classList.add('error');
+    dot.title = t('liveDotErrorTitle');
+  } else if (ageMs > 5_000 || macmonOk === false) {
+    dot.classList.add('stale');
+    dot.title = t('liveDotStaleTitle', ageSec);
+  } else {
+    dot.classList.add('ok');
+    dot.title = t('liveDotTitle');
+  }
+}
 
 function hydrateSnapshotIcons(snap) {
   if (!snap) return;
@@ -1487,6 +1757,12 @@ function updateVisibleCards() {
   if (diskHudBar) {
     diskHudBar.classList.toggle('active', currentFilter === 'disk');
   }
+
+  localStorage.setItem('latata_active_tab', currentFilter);
+  localStorage.setItem('latata_procs_sub', procsSub);
+  if (window.tiny?.api) {
+    tiny.api.call('setActiveView', { tab: currentFilter, sub: procsSub }).catch(() => {});
+  }
 }
 
 function setProcsSub(sub) {
@@ -1546,7 +1822,7 @@ function renderTelemetry(snap, forceFull = true) {
   hydrateSnapshotIcons(snap);
   latestTelemetrySnap = snap;
   const fullRender = Boolean(forceFull) || !hasCompletedFirstRender;
-  $('liveDot').classList.add('ok');
+  updateLiveDotUI(snap.macmonOk !== false, snap.macmonAgeMs);
 
   const { cpu, memory, network, wifi, gpu, temps, battery, disk, dev, bluetooth } = snap;
 
@@ -1591,6 +1867,9 @@ function renderTelemetry(snap, forceFull = true) {
     $('hudBattLabel0').textContent = 'MacBook';
   }
   const btList = Array.isArray(bluetooth) ? bluetooth : [];
+  if ($('miniHudBattery')) {
+    $('miniHudBattery').classList.toggle('no-bt-devices', btList.length === 0);
+  }
   for (let i = 1; i <= 3; i++) {
     const devItem = btList[i - 1];
     const slotEl = $(`btSlot${i}`);
@@ -1640,8 +1919,12 @@ function renderTelemetry(snap, forceFull = true) {
   $('stripDown').textContent = downParts.short;
   $('stripUp').textContent = upParts.short;
   $('stripPing').textContent = network?.pingMs != null ? `${network.pingMs}ms` : '--';
-  $('stripBattIcon').textContent = battery?.charging ? '⚡' : (battery?.plugged ? '🔌' : '🔋');
-  $('stripBatt').textContent = battery?.percent != null ? `${battery.percent}%` : '--%';
+  if ($('stripBattIcon')) {
+    $('stripBattIcon').textContent = battery?.charging ? '⚡' : (battery?.plugged ? '🔌' : '🔋');
+  }
+  if ($('stripBatt')) {
+    $('stripBatt').textContent = battery?.percent != null ? `${battery.percent}%` : '--%';
+  }
   $('stripDisk').textContent = fmtDiskGB(disk?.free || 0, 0);
   const portsList = Array.isArray(dev?.ports) ? dev.ports : [];
   if ($('stripPorts')) {
@@ -1698,7 +1981,7 @@ function renderTelemetry(snap, forceFull = true) {
               <span class="proc-sub">${esc(pt.address)}</span>
               <span class="proc-sub">${esc(fmtBytes(pt.memBytes, 0))}</span>
               ${openBtn}
-              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(pt.pid)}" data-kill-name="${esc(pt.name)}" data-kill-port="${esc(pt.port)}" title="${esc(t('killPortTitle', pt.name, pt.pid, pt.port))}">✕</button>
+              <button class="proc-kill-btn${isCriticalProcess(pt.name) ? ' is-system' : ''}" type="button" data-kill-pid="${esc(pt.pid)}" data-kill-name="${esc(pt.name)}" data-kill-port="${esc(pt.port)}" data-kill-mem="${esc(pt.memBytes || 0)}" title="${esc(isCriticalProcess(pt.name) ? t('killSystemWarn', pt.name, pt.pid) : t('killPortTitle', pt.name, pt.pid, pt.port))}">✕</button>
             </div>
           </div>`;
         })
@@ -1847,7 +2130,7 @@ function renderTelemetry(snap, forceFull = true) {
               <div class="proc-right">
                 <span class="proc-sub">${esc(fmtBytes(p.memBytes, 0))}</span>
                 <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
-                <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
+                <button class="proc-kill-btn${isCriticalProcess(p.name) ? ' is-system' : ''}" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" data-kill-mem="${esc(p.memBytes || 0)}" title="${esc(isCriticalProcess(p.name) ? t('killSystemWarn', p.name, p.pid) : t('killProcTitle', p.name, p.pid))}">✕</button>
               </div>
             </div>`;
           })
@@ -1913,7 +2196,7 @@ function renderTelemetry(snap, forceFull = true) {
             <div class="proc-right">
               <span class="proc-sub">${esc(Number(p.memPercent || 0).toFixed(1))}%</span>
               <span class="proc-primary ram-val">${esc(fmtBytes(p.memBytes, 1))}</span>
-              <button class="proc-kill-btn" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" title="${esc(t('killProcTitle', p.name, p.pid))}">✕</button>
+              <button class="proc-kill-btn${isCriticalProcess(p.name) ? ' is-system' : ''}" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" data-kill-mem="${esc(p.memBytes || 0)}" title="${esc(isCriticalProcess(p.name) ? t('killSystemWarn', p.name, p.pid) : t('killProcTitle', p.name, p.pid))}">✕</button>
             </div>
           </div>`;
         })
@@ -1923,11 +2206,13 @@ function renderTelemetry(snap, forceFull = true) {
 
   // 7. GPU & Temperatures Card
   const tState = temps?.thermalState || 0;
+  const maxDieNow = Math.max(temps?.maxDie || 0, temps?.cpu || 0, temps?.gpu || 0, temps?.soc || 0);
+  const effectiveThermal = Math.max(tState, maxDieNow >= 85 ? 2 : maxDieNow >= 72 ? 1 : 0);
   const tBadge = $('thermalStateBadge');
-  if (tState === 0) {
+  if (effectiveThermal === 0) {
     tBadge.textContent = t('thermalOk');
     tBadge.className = 'card-pill good';
-  } else if (tState === 1) {
+  } else if (effectiveThermal === 1) {
     tBadge.textContent = t('thermalWarm');
     tBadge.className = 'card-pill warn';
   } else {
@@ -1949,8 +2234,45 @@ function renderTelemetry(snap, forceFull = true) {
   }
   applyTempEl($('tempGpu'), temps?.gpu);
   applyTempEl($('tempSoc'), temps?.maxDie || temps?.soc);
+  const dailyPeak = updateDailyPeakTemp(temps?.maxDie || temps?.soc || temps?.cpu || 0);
+  if ($('tempSocPeak')) {
+    if (dailyPeak && dailyPeak.value > 0) {
+      $('tempSocPeak').textContent = `${t('tempPeakPrefix')}: ${dailyPeak.value.toFixed(1)}° (${dailyPeak.time})`;
+      $('tempSocPeak').hidden = false;
+    } else {
+      $('tempSocPeak').hidden = true;
+    }
+  }
   applyTempEl($('tempSsd'), temps?.ssd);
   applyTempEl($('tempBatt'), temps?.battery);
+
+  // 7b. Top Energy Draw processes (top 3 active CPU processes) inside Battery card
+  if ($('powerDrainList') && (fullRender || currentFilter === 'sensors')) {
+    const topDrain = Array.isArray(cpu?.topProcesses)
+      ? cpu.topProcesses.filter((p) => (Number(p.cpuPercent) || 0) >= 1).slice(0, 3)
+      : [];
+    if (topDrain.length === 0) {
+      $('powerDrainList').innerHTML = `<div class="port-empty">—</div>`;
+    } else {
+      const maxDrain = Math.max(15, ...topDrain.map((p) => Number(p.cpuPercent) || 0));
+      $('powerDrainList').innerHTML = topDrain
+        .map((p) => {
+          const barW = Math.min(100, Math.max(4, ((Number(p.cpuPercent) || 0) / maxDrain) * 100));
+          return `
+          <div class="proc-row">
+            <div class="proc-bar-bg cpu-bar" style="width: ${barW.toFixed(1)}%"></div>
+            <div class="proc-left">
+              ${renderProcIcon(p.icon, p.name, p.iconKey)}
+              <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
+            </div>
+            <div class="proc-right">
+              <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
 
   // 8. Battery & Power Card
   const bPct = battery?.percent ?? 100;
@@ -2144,7 +2466,7 @@ function renderTelemetry(snap, forceFull = true) {
 }
 
 async function triggerDiskUsageScan(targetPath = '') {
-  if (isScanningDiskUsageUI) return;
+  const seq = ++diskScanUiSeq;
   isScanningDiskUsageUI = true;
   activeDiskScopePath = targetPath;
 
@@ -2159,14 +2481,17 @@ async function triggerDiskUsageScan(targetPath = '') {
 
   try {
     const res = await tiny.api.call('scanDiskUsage', { path: targetPath });
+    if (seq !== diskScanUiSeq) return;
     if (res) {
       renderDiskUsage(res);
     }
   } catch (_) {
-    if (badge) badge.textContent = t('diskScanError');
+    if (seq === diskScanUiSeq && badge) badge.textContent = t('diskScanError');
   } finally {
-    if (refreshBtn) refreshBtn.disabled = false;
-    isScanningDiskUsageUI = false;
+    if (seq === diskScanUiSeq) {
+      if (refreshBtn) refreshBtn.disabled = false;
+      isScanningDiskUsageUI = false;
+    }
   }
 }
 
@@ -2221,8 +2546,18 @@ if ($('btnCaffeinate')) {
   });
 }
 
-// System Junk Cleaner (CCleaner / Mac Sai style): Scan & Clean handlers
+// System Junk Cleaner (CCleaner / Mac Sai style): Scan, Preview & Clean handlers
 if ($('junkCategoriesList')) {
+  $('junkCategoriesList').addEventListener('click', (ev) => {
+    const expandBtn = ev.target.closest('[data-expand-junk]');
+    if (!expandBtn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const catId = expandBtn.dataset.expandJunk;
+    if (expandedJunkCats.has(catId)) expandedJunkCats.delete(catId);
+    else expandedJunkCats.add(catId);
+    if (latestJunkData) renderJunkCleaner(latestJunkData);
+  });
   $('junkCategoriesList').addEventListener('change', (ev) => {
     const chk = ev.target.closest('[data-junk-check]');
     if (!chk) return;
@@ -2506,8 +2841,26 @@ $('cardsContainer')?.addEventListener('click', async (ev) => {
   if (!pid || pid <= 1) return;
   const procName = btn.dataset.killName || '';
   const portLabel = btn.dataset.killPort || '';
-
+  const memBytes = Number(btn.dataset.killMem) || 0;
   const force = Boolean(ev.altKey);
+
+  // Two-step inline confirmation for critical system processes or high-RAM (>=500 MB) processes
+  if (!force && needsKillConfirm(procName, memBytes) && btn.dataset.confirmPid !== String(pid)) {
+    btn.dataset.confirmPid = String(pid);
+    btn.classList.add('confirming');
+    btn.textContent = t('killConfirmLabel');
+    clearTimeout(btn._confirmTimer);
+    btn._confirmTimer = setTimeout(() => {
+      delete btn.dataset.confirmPid;
+      btn.classList.remove('confirming');
+      btn.textContent = '✕';
+    }, 3500);
+    return;
+  }
+
+  delete btn.dataset.confirmPid;
+  clearTimeout(btn._confirmTimer);
+  btn.classList.remove('confirming');
 
   const row = btn.closest('.proc-row');
   if (row) {
@@ -2570,12 +2923,25 @@ function renderSpeedtestHistory() {
     `<div class="st-hist-header">${esc(t('speedtestHistoryTitle'))}</div>` +
     items
       .slice(0, 4)
-      .map((item) => {
+      .map((item, idx) => {
         const upTxt = item.upMbps != null ? `<span class="st-hist-up">↑ ${esc(item.upMbps)}</span>` : '';
+        const ctxParts = [];
+        if (item.ssid) ctxParts.push(item.ssid);
+        if (item.band && item.band !== '—') ctxParts.push(item.band);
+        const ctxHtml = ctxParts.length > 0 ? `<span class="st-hist-ctx" title="${esc(ctxParts.join(' · '))}">${esc(ctxParts.join(' · '))}</span>` : '';
+        let deltaHtml = '';
+        const prevItem = items[idx + 1];
+        if (prevItem && Number(prevItem.mbps) > 0 && Number(item.mbps) > 0) {
+          const pct = Math.round(((Number(item.mbps) - Number(prevItem.mbps)) / Number(prevItem.mbps)) * 100);
+          if (Math.abs(pct) >= 3) {
+            deltaHtml = `<span class="st-delta ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '+' : ''}${pct}%</span>`;
+          }
+        }
         return `
         <div class="st-hist-row">
           <span class="st-hist-time">${esc(item.time || '')}</span>
-          <span>↓ <b>${esc(item.mbps)}</b> Mbps ${upTxt}</span>
+          ${ctxHtml}
+          <span>↓ <b>${esc(item.mbps)}</b> ${upTxt} ${deltaHtml}</span>
           <span>${esc(item.lat)} ms</span>
         </div>`;
       })
@@ -2623,7 +2989,7 @@ $('btnSpeedtest')?.addEventListener('click', async () => {
   }
 });
 
-tiny.api.on('speedtest-progress', (info) => {
+function handleSpeedtestProgress(info) {
   if (!info) return;
   const statusEl = $('speedtestStatus');
   if (statusEl) {
@@ -2646,7 +3012,9 @@ tiny.api.on('speedtest-progress', (info) => {
       const jit = info.jitterMs != null ? info.jitterMs : null;
       const nowD = new Date();
       const timeStr = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
-      lastSpeedtestResult = { mbps, mBps, upMbps, lat, jit, peak, time: timeStr };
+      const ssid = latestTelemetrySnap?.wifi?.ssid || '';
+      const band = latestTelemetrySnap?.wifi?.band || '';
+      lastSpeedtestResult = { mbps, mBps, upMbps, lat, jit, peak, time: timeStr, ssid, band };
       saveSpeedtestHistoryEntry(lastSpeedtestResult);
       renderSpeedtestHistory();
       statusEl.dataset.hasResult = '1';
@@ -2664,7 +3032,7 @@ tiny.api.on('speedtest-progress', (info) => {
     $('speedtestTrack').hidden = false;
     $('speedtestFill').style.width = `${Math.min(100, Math.max(5, info.progress || 10))}%`;
   }
-});
+}
 
 // Creator Support & Coffee handlers
 if ($('btnSupportPaypal')) {
@@ -2744,6 +3112,174 @@ function setTooltipsEnabled(enabled) {
   }
 }
 
+// =========================================================================
+// Sprint 2: Settings Drawer, Alert Preferences & Keyboard Shortcuts
+// =========================================================================
+let alertThermalProfile = localStorage.getItem('latata_thermal_profile') || 'standard';
+let alertBatt80Enabled = localStorage.getItem('latata_alert_batt80') !== 'false';
+
+function applySettingsPreferencesUI() {
+  document.querySelectorAll('#thermalProfileSeg [data-thermal-profile]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.thermalProfile === alertThermalProfile);
+  });
+  document.querySelectorAll('#trayModeSeg [data-tray-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.trayMode === alertTrayMode);
+  });
+  if ($('chkAlertBatt80')) {
+    $('chkAlertBatt80').checked = alertBatt80Enabled;
+  }
+}
+
+function pushAlertConfigToBackend() {
+  if (window.tiny?.api) {
+    tiny.api
+      .call('setAlertConfig', {
+        thermalProfile: alertThermalProfile,
+        batt80Enabled: alertBatt80Enabled,
+        trayMode: alertTrayMode,
+      })
+      .catch(() => {});
+  }
+}
+
+function toggleSettingsDrawer(forceOpen) {
+  const drawer = $('settingsDrawer');
+  const btn = $('btnSettings');
+  if (!drawer) return;
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.hidden;
+  drawer.hidden = !nextOpen;
+  if (btn) btn.classList.toggle('active', nextOpen);
+  if (nextOpen) toggleIncidentsDrawer(false);
+}
+
+function toggleIncidentsDrawer(forceOpen) {
+  const drawer = $('incidentsDrawer');
+  const btn = $('btnIncidents');
+  if (!drawer) return;
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.hidden;
+  drawer.hidden = !nextOpen;
+  if (btn) btn.classList.toggle('active', nextOpen);
+  if (nextOpen) {
+    renderIncidentsLog();
+    const sd = $('settingsDrawer');
+    if (sd && !sd.hidden) {
+      sd.hidden = true;
+      $('btnSettings')?.classList.remove('active');
+    }
+  }
+}
+
+$('btnIncidents')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  toggleIncidentsDrawer();
+});
+
+$('btnCloseIncidents')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  toggleIncidentsDrawer(false);
+});
+
+$('btnClearIncidents')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  try {
+    localStorage.removeItem(INCIDENT_LOG_KEY);
+  } catch (_) {}
+  recordedIncidentKeys.clear();
+  renderIncidentsLog();
+});
+
+$('trayModeSeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-tray-mode]');
+  if (!pill) return;
+  alertTrayMode = pill.dataset.trayMode || 'cpu-ram';
+  localStorage.setItem('latata_tray_mode', alertTrayMode);
+  applySettingsPreferencesUI();
+  pushAlertConfigToBackend();
+});
+
+$('btnSettings')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  toggleSettingsDrawer();
+});
+
+$('btnCloseSettings')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  toggleSettingsDrawer(false);
+});
+
+$('thermalProfileSeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-thermal-profile]');
+  if (!pill) return;
+  alertThermalProfile = pill.dataset.thermalProfile || 'standard';
+  localStorage.setItem('latata_thermal_profile', alertThermalProfile);
+  applySettingsPreferencesUI();
+  pushAlertConfigToBackend();
+});
+
+$('chkAlertBatt80')?.addEventListener('change', (ev) => {
+  alertBatt80Enabled = Boolean(ev.target.checked);
+  localStorage.setItem('latata_alert_batt80', alertBatt80Enabled ? 'true' : 'false');
+  pushAlertConfigToBackend();
+});
+
+document.addEventListener('keydown', (ev) => {
+  const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
+  const isTyping = tag === 'input' || tag === 'textarea' || ev.target?.isContentEditable;
+
+  if ((ev.metaKey || ev.ctrlKey) && ['1', '2', '3', '4', '5', '6'].includes(ev.key)) {
+    ev.preventDefault();
+    const tabMap = ['dashboard', 'procs', 'disk', 'cleaner', 'network', 'sensors'];
+    setActiveTab(tabMap[Number(ev.key) - 1]);
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'f') {
+    ev.preventDefault();
+    setActiveTab('procs');
+    setTimeout(() => $('procsFilterInput')?.focus(), 20);
+    return;
+  }
+  if (!isTyping && ev.key === '/') {
+    ev.preventDefault();
+    setActiveTab('procs');
+    setTimeout(() => $('procsFilterInput')?.focus(), 20);
+    return;
+  }
+  if (ev.key === 'Escape') {
+    const incDrawer = $('incidentsDrawer');
+    if (incDrawer && !incDrawer.hidden) {
+      toggleIncidentsDrawer(false);
+      return;
+    }
+    const drawer = $('settingsDrawer');
+    if (drawer && !drawer.hidden) {
+      toggleSettingsDrawer(false);
+      return;
+    }
+    const filterInput = $('procsFilterInput');
+    if (filterInput && filterInput.value) {
+      filterInput.value = '';
+      procsSearchQuery = '';
+      if (latestTelemetrySnap) renderTelemetry(latestTelemetrySnap, true);
+      return;
+    }
+    if ($('smartAlertBanner') && !$('smartAlertBanner').hidden) {
+      hideSmartAlert(true);
+    }
+    return;
+  }
+  if (!isTyping && !ev.metaKey && !ev.ctrlKey && ev.key.toLowerCase() === 'r') {
+    if (currentFilter === 'disk') {
+      ev.preventDefault();
+      triggerDiskUsageScan(activeDiskScopePath);
+    } else if (currentFilter === 'cleaner') {
+      ev.preventDefault();
+      $('btnScanJunk')?.click();
+    }
+  }
+});
+
+applySettingsPreferencesUI();
+
 function hideTooltip() {
   if (tipTimeout) {
     clearTimeout(tipTimeout);
@@ -2779,6 +3315,32 @@ const TOOLTIP_DICTIONARY = [
       title: '🚀 Launch at Login',
       desc: 'Automatically launches Latata.Hub in your macOS menu bar on system login.',
       hint: 'Click to toggle Launch at Login (ON / OFF)',
+    },
+  },
+  {
+    match: (el) => el.id === 'btnIncidents',
+    pl: {
+      title: '🕘 Historia incydentów (24h)',
+      desc: 'Dziennik ostatnich 20 alertów (przegrzania, RAM, bateria, sieć) z godziną i nazwą procesu.',
+      hint: 'Kliknij: Otwórz / zamknij historię zdarzeń',
+    },
+    en: {
+      title: '🕘 Incident Log (24h)',
+      desc: 'Log of the last 20 alerts (thermals, RAM, battery, network) with timestamp and culprit process.',
+      hint: 'Click: Toggle incident log',
+    },
+  },
+  {
+    match: (el) => el.id === 'btnSettings',
+    pl: {
+      title: '⚙️ Ustawienia',
+      desc: 'Język (PL/EN), podpowiedzi, autostart, profil alertów termicznych (80°/85°/92°), skróty klawiszowe i wsparcie twórcy.',
+      hint: 'Kliknij: Otwórz / zamknij panel ustawień',
+    },
+    en: {
+      title: '⚙️ Settings',
+      desc: 'Language (PL/EN), tooltips, launch at login, thermal alert profile (80°/85°/92°), shortcuts, and creator support.',
+      hint: 'Click: Toggle settings drawer',
     },
   },
   {
@@ -3076,14 +3638,14 @@ const TOOLTIP_DICTIONARY = [
   {
     match: (el) => el.id === 'btnHomeCleanRam' || el.id === 'btnCleanRam' || el.id === 'btnCleanRamAlt',
     pl: {
-      title: '🧹 Czyszczenie RAM i DNS',
-      desc: 'Opróżnia pamięć podręczną DNS (dscacheutil) i instruuje jądro XNU, aby zwolniło nieaktywny RAM.',
-      hint: 'Kliknij: Wyczyść pamięć i DNS',
+      title: '🌐 Odświeżanie DNS',
+      desc: 'Opróżnia pamięć podręczną DNS (dscacheutil) i odświeża podgląd pamięci RAM. System macOS sam zarządza buforami RAM.',
+      hint: 'Kliknij: Odśwież pamięć DNS',
     },
     en: {
-      title: '🧹 Flush RAM & DNS',
-      desc: 'Flushes DNS responder cache via dscacheutil and updates system RAM buffer statistics.',
-      hint: 'Click: Flush memory and DNS',
+      title: '🌐 Flush DNS Cache',
+      desc: 'Flushes the DNS resolver cache via dscacheutil and refreshes RAM stats. macOS manages RAM buffers automatically.',
+      hint: 'Click: Flush DNS cache',
     },
   },
   {
@@ -3459,34 +4021,135 @@ if ($('pillAutostart')) {
 }
 
 let smartAlertHideTimer = null;
+let currentSmartAlert = null;
 
-function hideSmartAlert() {
+function hideSmartAlert(notifyBackend = false) {
   if (smartAlertHideTimer) {
     clearTimeout(smartAlertHideTimer);
     smartAlertHideTimer = null;
   }
+  const dismissedId = currentSmartAlert?.id || '';
+  currentSmartAlert = null;
   const banner = $('smartAlertBanner');
   if (banner) banner.hidden = true;
+  if (notifyBackend && dismissedId && window.tiny?.api) {
+    tiny.api.call('dismissAlert', { id: dismissedId }).catch(() => {});
+  }
 }
 
 function showSmartAlert(alert) {
   const banner = $('smartAlertBanner');
   if (!banner || !alert || !alert.title) return;
+  currentSmartAlert = alert;
   const level = alert.level === 'crit' ? 'crit' : alert.level === 'good' ? 'good' : 'warn';
-  banner.className = `smart-alert-banner level-${level}`;
+  const isLive = alert.status === 'active';
+  banner.className = `smart-alert-banner level-${level}${isLive ? ' is-live' : ''}`;
+
+  const liveBadge = $('smartAlertLiveBadge');
+  if (liveBadge) liveBadge.hidden = !isLive;
+
   if ($('smartAlertTitle')) $('smartAlertTitle').textContent = alert.title;
-  if ($('smartAlertBody')) $('smartAlertBody').textContent = alert.body || '';
-  banner.hidden = false;
-  if (smartAlertHideTimer) clearTimeout(smartAlertHideTimer);
-  if (level !== 'crit') {
-    smartAlertHideTimer = setTimeout(hideSmartAlert, 12000);
+
+  const timeEl = $('smartAlertTime');
+  if (timeEl) {
+    const metaText = alert.meta || '';
+    timeEl.textContent = metaText;
+    timeEl.hidden = !metaText;
   }
+
+  if ($('smartAlertBody')) $('smartAlertBody').textContent = alert.body || '';
+
+  const footer = $('smartAlertFooter');
+  const culpritEl = $('smartAlertCulprit');
+  const actionBtn = $('btnSmartAlertAction');
+
+  const hasCulprit = Boolean(alert.culprit && alert.culprit.name);
+  if (culpritEl) {
+    if (hasCulprit) {
+      const metricPart = alert.culprit.metric ? ` (${alert.culprit.metric})` : '';
+      culpritEl.textContent = `⚡ ${t('alertCulpritPrefix')} ${alert.culprit.name}${metricPart}`;
+      const isProcFilterable = Boolean(alert.culprit.pid > 0 && alert.culprit.name !== 'GPU');
+      culpritEl.classList.toggle('is-clickable', isProcFilterable);
+      culpritEl.dataset.culpritName = isProcFilterable ? alert.culprit.name : '';
+      culpritEl.dataset.culpritTab = alert.action?.tab || 'top-cpu';
+      culpritEl.title = alert.culprit.pid
+        ? `${alert.culprit.name} (PID ${alert.culprit.pid})${metricPart}`
+        : `${alert.culprit.name}${metricPart}`;
+      culpritEl.hidden = false;
+    } else {
+      culpritEl.textContent = '';
+      culpritEl.classList.remove('is-clickable');
+      delete culpritEl.dataset.culpritName;
+      culpritEl.hidden = true;
+    }
+  }
+
+  // Record notable alert transitions in the 24h incident log (deduplicated per episode)
+  if (alert.status === 'active' || alert.status === 'resolved' || alert.status === 'info') {
+    saveIncidentEntry(alert);
+  }
+
+  const hasAction = Boolean(alert.action && alert.action.tab && alert.action.label);
+  if (actionBtn) {
+    if (hasAction) {
+      actionBtn.textContent = alert.action.label;
+      actionBtn.dataset.alertTab = alert.action.tab;
+      actionBtn.hidden = false;
+    } else {
+      actionBtn.textContent = '';
+      delete actionBtn.dataset.alertTab;
+      actionBtn.hidden = true;
+    }
+  }
+
+  if (footer) {
+    footer.hidden = !hasCulprit && !hasAction;
+  }
+
+  banner.hidden = false;
+
+  if (smartAlertHideTimer) {
+    clearTimeout(smartAlertHideTimer);
+    smartAlertHideTimer = null;
+  }
+  const autoHideMs = typeof alert.autoHideMs === 'number'
+    ? alert.autoHideMs
+    : (!isLive && level !== 'crit' ? 12000 : null);
+  if (autoHideMs && autoHideMs > 0) {
+    smartAlertHideTimer = setTimeout(() => hideSmartAlert(false), autoHideMs);
+  }
+}
+
+if ($('smartAlertCulprit')) {
+  $('smartAlertCulprit').addEventListener('click', (ev) => {
+    const el = $('smartAlertCulprit');
+    const cName = el?.dataset?.culpritName;
+    if (!cName) return;
+    ev.stopPropagation();
+    const targetTab = el.dataset.culpritTab === 'top-ram' ? 'top-ram' : 'top-cpu';
+    procsSearchQuery = cName;
+    if ($('procsFilterInput')) $('procsFilterInput').value = cName;
+    setActiveTab(targetTab);
+  });
+}
+
+if ($('btnSmartAlertAction')) {
+  $('btnSmartAlertAction').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const targetTab = $('btnSmartAlertAction')?.dataset?.alertTab;
+    if (!targetTab) return;
+    if (targetTab === 'top-cpu' || targetTab === 'top-ram') {
+      procsSearchQuery = '';
+      if ($('procsFilterInput')) $('procsFilterInput').value = '';
+    }
+    setActiveTab(targetTab);
+  });
 }
 
 if ($('btnDismissAlert')) {
   $('btnDismissAlert').addEventListener('click', (ev) => {
     ev.stopPropagation();
-    hideSmartAlert();
+    hideSmartAlert(true);
   });
 }
 
@@ -3497,8 +4160,16 @@ async function boot() {
     await new Promise((r) => setTimeout(r, 25));
   }
 
+  tiny.api.on('speedtest-progress', handleSpeedtestProgress);
+
   tiny.api.on('smart-alert', (alert) => {
     showSmartAlert(alert);
+  });
+
+  tiny.api.on('smart-alert-clear', (info) => {
+    if (!info?.id || currentSmartAlert?.id === info.id) {
+      hideSmartAlert(false);
+    }
   });
 
   tiny.api.on('window-mode', ({ desktopWidgetMode, compactMode }) => {
@@ -3561,8 +4232,14 @@ async function boot() {
     }
   });
 
-  tiny.api.call('uiHello', { visible: !document.hidden }).catch(() => {});
+  tiny.api
+    .call('uiHello', { visible: !document.hidden })
+    .then((res) => {
+      if (res?.activeAlert) showSmartAlert(res.activeAlert);
+    })
+    .catch(() => {});
   tiny.api.call('setTooltipsState', { enabled: tooltipsEnabled }).catch(() => {});
+  pushAlertConfigToBackend();
 
   setLanguage(currentLang);
   updateVisibleCards();
@@ -3575,6 +4252,7 @@ async function boot() {
 
   setInterval(() => {
     tiny.api.call('uiHeartbeat', { visible: !document.hidden }).catch(() => {});
+    updateLiveDotUI(null, null);
     if (!document.hidden && Date.now() - lastTelemetryReceivedAt > 6000) {
       tiny.api
         .call('getSnapshot')

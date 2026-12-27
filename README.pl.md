@@ -33,7 +33,7 @@
 
 Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy, M1/M2/M3/M4)** jest dostępna w sekcji GitHub Releases:
 
-[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.5.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
+[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.6.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
 
 1. Pobierz plik [`Latata.Hub-macos-arm64.zip`](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip).
 2. Rozpakuj i przeciągnij `Latata.Hub.app` do folderu `/Applications` (Programy).
@@ -56,12 +56,14 @@ Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy
 ## ✨ Główne Możliwości
 
 - **Pierścienie telemetryczne Apple**: Płynne, animowane pierścienie wskaźników obciążenia w czasie rzeczywistym dla procesora (CPU), pamięci RAM, grafiki (GPU) oraz siły sygnału Wi-Fi.
-- **Zaawansowana diagnostyka Sieci i Wi-Fi**: 3 tryby Speedtestu Cloudflare (`Szybki`, `Standard`, `15s Stress Test`) z pomiarem **Download + Upload**, historią ostatnich pomiarów, Ping i Jitter (`±ms`), nazwą sieci SSID i standardem (`Wi-Fi 6`), RSSI/Szum/SNR, adresem bramy (Router), DNS oraz licznikiem sesji.
-- **Baterie i akcesoria Bluetooth**: Odczyt na żywo poziomu naładowania baterii wewnętrznej MacBooka oraz podłączonych peryferiów Bluetooth (AirPods, Magic Mouse, Magic Trackpad, klawiatury bezprzewodowe).
-- **Pojemność Dysku i Eksplorator pamięci masowej**: Szybki podgląd zajętości dysku SSD z nawigacją w głąb i przyciskiem powrotu (`↑ W górę`) oraz bezpiecznym skanerem największych folderów i plików.
-- **Smart Cleaner (Czyszczenie Systemu)**: Bezpieczne czyszczenie pamięci podręcznej aplikacji (cache), logów użytkownika, starych (>24h) plików tymczasowych, pamięci podręcznej DNS (`dscacheutil`) oraz Kosza (z potwierdzeniem).
-- **Top 10 Procesów i Inspektor portów Localhost**: Szybka wyszukiwarka procesów/portów, natywne ikony aplikacji macOS, 1-Click Kill (z ochroną przed PID recycling), status Dockera oraz przycisk otwierania portów dev (`🌐`) w przeglądarce.
-- **Dyskretne alerty in-app, skrót globalny (`⌘⇧L`) i zapamiętywanie pozycji**: Nieinwazyjne bannery alertów wewnątrz widżetu (termika, RAM, bateria, sieć), zapamiętywanie pozycji okna między restartami i szybkie przywoływanie skrótem klawiszowym.
+- **Żywe alerty `LIVE`, historia incydentów 24h i ostrzeżenia w pasku menu**: Alerty temperatury, RAM, baterii i sieci z histerezą, czasem trwania, wartością szczytową, dziennym `Max dziś`, klikalnym winowajcą (filtruje proces w 1 klik), auto-rozwiązywaniem, wyciszaniem epizodu oraz dynamiczną ikoną `⚠` w menu bar.
+- **Panel `⚙️ Ustawienia` i skróty klawiszowe (`⌘1–6`, `⌘F`, `Esc`, `R`)**: Uporządkowany panel z wyborem języka (`PL/EN`), tooltipów, autostartu, profilu alertów termicznych (`80°/85°/92°`), alertu ładowania `80%` oraz trybu paska menu (`CPU·RAM`, `CPU·°C`, `Ikona`).
+- **Smart Cleaner z podglądem (`▾`) i uczciwe `Odśwież DNS`**: Bezpieczne czyszczenie cache aplikacji (podgląd top 5 katalogów w `~/Library/Caches` i `Application Support`), cache dev, logów, starych (>24h) plików temp, Kosza (z potwierdzeniem) oraz `Odśwież DNS` (`dscacheutil`).
+- **Zaawansowana diagnostyka Sieci i Wi-Fi**: 3 tryby Speedtestu Cloudflare (`Szybki`, `Standard`, `15s Stress Test`) z pomiarem **Download + Upload**, historią z **kontekstem SSID/pasma i deltą `%`**, Ping i Jitter (`±ms`), standardem (`Wi-Fi 6`), RSSI/Szum/SNR, bramą, DNS i licznikiem sesji.
+- **Top 10 Procesów, bezpieczny `Kill` i Inspektor portów**: Filtr wyszukiwania, natywne ikony, 2-etapowe potwierdzenie (`Tak?`) dla procesów systemowych/≥500 MB (plus `⌥ Option + klik`), skanowanie portów TCP na żądanie (`macmon --no-ports`), status Dockera i szybkie otwieranie w przeglądarce (`🌐`).
+- **Bateria, obciążenie energii i adaptacyjne Bluetooth**: Diagnostyka baterii MacBooka, top 3 procesy obciążające energię oraz automatyczne zwijanie pustych slotów Bluetooth, gdy żadne akcesorium nie jest podłączone.
+- **Skrót globalny (`⌘⇧L`) i pamięć stanu**: Zapamiętywanie pozycji okna i aktywnej zakładki oraz realny status świeżości danych `liveDot`.
+- **Historia zmian**: Pełna lista zmian znajduje się w [CHANGELOG.md](CHANGELOG.md).
 - **Interaktywny silnik podpowiedzi (Tooltipy)**: Pływające dymki informacyjne z ciemnego szkła z wygodnym przełącznikiem `[ 💡 ON / OFF ]` na pasku tytułowym.
 - **Pełna dwujęzyczność**: Błyskawiczny przełącznik języka (`[ 🇬🇧 EN ]` / `[ 🇵🇱 PL ]`) z trwałym zapamiętywaniem preferencji użytkownika.
 - **Zarządzanie oknem widgetu**:

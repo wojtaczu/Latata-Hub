@@ -5,7 +5,7 @@
   "size": "356x548",
   "minSize": "356x315",
   "id": "app.tinyjs.latata.hub",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "minTinyjsVersion": "0.70.3",
   "windowPlacement": true,
   "icon": "assets/icon.png",
