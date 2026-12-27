@@ -15,44 +15,55 @@
         <span class="app-title">Latata<span class="accent">.Hub</span></span>
       </div>
       <div class="titlebar-actions" data-tiny-nodrag>
-        <button class="icon-btn icon-only" id="btnCaffeinate" type="button" title="Tryb Caffeinate: blokuj usypianie ekranu i Maca (Wył.)">
-          <span id="caffeinateIcon">☕</span>
+        <button class="icon-btn icon-only" id="btnCaffeinate" type="button" aria-label="Tryb Caffeinate" aria-pressed="false" title="Tryb Caffeinate: blokuj usypianie ekranu i Maca (Wył.)">
+          <span id="caffeinateIcon" aria-hidden="true">☕</span><span class="inc-badge sleep-badge" id="sleepBlockerBadge" hidden>0</span>
         </button>
-        <button class="icon-btn" id="btnPin" type="button" title="Przypnij zawsze na wierzchu (Always on Top)">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+        <button class="icon-btn" id="btnPin" type="button" aria-pressed="false" title="Przypnij zawsze na wierzchu (Always on Top)">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
             <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
           </svg>
           <span id="layerLabel">Przypnij</span>
         </button>
-        <button class="icon-btn" id="btnCompact" type="button" title="Dopasowany rozmiar (356×548) / Pełna kolumna (356×760)">
+        <button class="icon-btn" id="btnCompact" type="button" aria-pressed="false" title="Dopasowany rozmiar (356×548) / Pełna kolumna (356×760)">
           <span id="compactLabel">Rozwiń</span>
         </button>
-        <button class="icon-btn icon-only" id="btnIncidents" type="button" title="Historia incydentów (24h)">
-          <span>🕘</span><span class="inc-badge" id="incidentsBadge" hidden>0</span>
+        <button class="icon-btn icon-only" id="btnIncidents" type="button" aria-label="Historia zdarzeń (7 dni)" aria-expanded="false" aria-controls="incidentsDrawer" title="Historia zdarzeń (7 dni)">
+          <span aria-hidden="true">🕘</span><span class="inc-badge" id="incidentsBadge" hidden>0</span>
         </button>
-        <button class="icon-btn icon-only" id="btnSettings" type="button" title="Ustawienia i preferencje">
-          <span>⚙️</span>
+        <button class="icon-btn icon-only" id="btnSettings" type="button" aria-label="Ustawienia i preferencje" aria-expanded="false" aria-controls="settingsDrawer" title="Ustawienia i preferencje">
+          <span aria-hidden="true">⚙️</span>
         </button>
       </div>
     </header>
 
-    <!-- Collapsible 24h Incident Log Drawer -->
-    <section class="settings-drawer incidents-drawer" id="incidentsDrawer" hidden data-tiny-nodrag>
-      <div class="settings-header">
-        <span class="settings-title" id="incidentsTitle">🕘 Historia incydentów (24h)</span>
-        <div class="incidents-head-actions">
-          <button class="icon-btn" id="btnClearIncidents" type="button" title="Wyczyść historię zdarzeń">Wyczyść</button>
-          <button class="smart-alert-close" id="btnCloseIncidents" type="button" title="Zamknij historię">✕</button>
+    <!-- Collapsible Multi-Day Incident Log Drawer (7 days, up to 200 events) -->
+    <section class="settings-drawer incidents-drawer" id="incidentsDrawer" role="dialog" aria-label="Historia zdarzeń (7 dni)" hidden data-tiny-nodrag>
+      <div class="settings-header incidents-header-row">
+        <span class="settings-title" id="incidentsTitle">🕘 Historia zdarzeń (7 dni)</span>
+        <button class="smart-alert-close" id="btnCloseIncidents" type="button" aria-label="Zamknij historię" title="Zamknij historię">✕</button>
+      </div>
+      <div class="incidents-actions-row">
+        <button class="icon-btn" id="btnCopyIncidents" type="button" title="Kopiuj historię do schowka">📋 Kopiuj</button>
+        <button class="icon-btn" id="btnExportIncidents" type="button" title="Zapisz plik .txt do Pobranych">💾 Eksport</button>
+        <button class="icon-btn" id="btnClearIncidents" type="button" title="Wyczyść historię zdarzeń">Wyczyść</button>
+      </div>
+      <div class="incidents-toolbar">
+        <div class="incidents-filters" id="incidentsFilters">
+          <button type="button" class="st-mode-pill active" data-inc-filter="all" id="incFilterAll">Wszystkie</button>
+          <button type="button" class="st-mode-pill" data-inc-filter="crit" id="incFilterCrit">Kryt.</button>
+          <button type="button" class="st-mode-pill" data-inc-filter="warn" id="incFilterWarn">Ostrz.</button>
+          <button type="button" class="st-mode-pill" data-inc-filter="good" id="incFilterGood">OK</button>
         </div>
+        <span class="incidents-summary" id="incidentsSummary"></span>
       </div>
       <div class="incidents-list" id="incidentsList"></div>
     </section>
 
     <!-- Collapsible Settings Drawer (keeps main header & Home calm) -->
-    <section class="settings-drawer" id="settingsDrawer" hidden data-tiny-nodrag>
+    <section class="settings-drawer" id="settingsDrawer" role="dialog" aria-label="Ustawienia" hidden data-tiny-nodrag>
       <div class="settings-header">
         <span class="settings-title" id="settingsTitle">⚙️ Ustawienia</span>
-        <button class="smart-alert-close" id="btnCloseSettings" type="button" title="Zamknij ustawienia">✕</button>
+        <button class="smart-alert-close" id="btnCloseSettings" type="button" aria-label="Zamknij ustawienia" title="Zamknij ustawienia">✕</button>
       </div>
       <div class="settings-grid">
         <div class="settings-row">
@@ -68,10 +79,18 @@
         </div>
         <div class="settings-row">
           <span class="settings-label" id="lblSetAutostart">Start przy logowaniu</span>
-          <div class="home-sys-pill settings-pill" id="pillAutostart" title="Uruchamiaj automatycznie przy starcie systemu macOS (Launch at Login)">
+          <button type="button" class="home-sys-pill settings-pill" id="pillAutostart" title="Uruchamiaj automatycznie przy starcie systemu macOS (Launch at Login)">
             <span class="sys-dot" id="dotAutostart"></span>
             <span class="sys-label" id="labelAutostart">Auto:</span>
             <strong class="sys-val" id="valAutostart">Wył.</strong>
+          </button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetUiScale">Rozmiar tekstu i ikon</span>
+          <div class="settings-seg" id="uiScaleSeg">
+            <button type="button" class="st-mode-pill active" data-ui-scale="1" title="Normalny (100% — ⌘0)">A</button>
+            <button type="button" class="st-mode-pill" data-ui-scale="1.15" title="Większy (115% — ⌘+)">A+</button>
+            <button type="button" class="st-mode-pill" data-ui-scale="1.3" title="Duży (130% — ⌘+)">A++</button>
           </div>
         </div>
         <div class="settings-row">
@@ -94,56 +113,72 @@
             <button type="button" class="st-mode-pill" data-tray-mode="icon-only" title="Tylko ikona">Ikona</button>
           </div>
         </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetTheme">Motyw</span>
+          <div class="settings-seg" id="themeSeg">
+            <button type="button" class="st-mode-pill" data-theme-opt="auto">Auto</button>
+            <button type="button" class="st-mode-pill active" data-theme-opt="dark">Ciemny</button>
+            <button type="button" class="st-mode-pill" data-theme-opt="light">Jasny</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetDensity">Gęstość UI</span>
+          <div class="settings-seg" id="densitySeg">
+            <button type="button" class="st-mode-pill active" data-density-opt="compact">Kompakt</button>
+            <button type="button" class="st-mode-pill" data-density-opt="comfortable">Komfort</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label" id="lblSetWindowMode">Tryb okna</span>
+          <div class="settings-seg" id="windowModeSeg">
+            <button type="button" class="st-mode-pill active" data-win-mode="desktop">Widżet</button>
+            <button type="button" class="st-mode-pill" data-win-mode="popover">Popover</button>
+          </div>
+        </div>
+        <label class="settings-row settings-check-row">
+          <span class="settings-label" id="lblSetAutoUpdate">Sprawdzaj aktualizacje (opt-in)</span>
+          <input type="checkbox" id="chkAutoUpdate" />
+        </label>
+        <div class="settings-row">
+          <button type="button" class="icon-btn" id="btnCheckUpdate">Sprawdź</button>
+          <span class="settings-update-status" id="updateStatusText">v1.7.0</span>
+          <button type="button" class="icon-btn" id="btnSettingsDiag">📋 Diag .txt</button>
+        </div>
       </div>
       <div class="settings-shortcuts-hint" id="settingsShortcutsHint">
-        ⌘1–6 zakładki • ⌘F filtr • Esc zamknij
-      </div>
-      <div class="home-support-card" id="homeSupportCard">
-        <div class="home-support-header">
-          <span class="home-support-heart">☕</span>
-          <span class="home-support-text" id="homeSupportText">Podoba Ci się Latata.Hub? Wesprzyj twórcę!</span>
-        </div>
-        <div class="home-support-links">
-          <a class="home-support-btn paypal-btn" id="btnSupportPaypal" href="https://paypal.me/wojtaczu" target="_blank" title="Postaw kawę przez PayPal.Me (paypal.me/wojtaczu)">
-            <span class="support-icon">🅿️</span>
-            <span id="supportPaypalLabel">PayPal.Me</span>
-          </a>
-          <a class="home-support-btn linkedin-btn" id="btnSupportLinkedin" href="https://www.linkedin.com/in/wlatacz" target="_blank" title="Profil autora na LinkedIn (Wojciech Łatacz)">
-            <span class="support-icon">💼</span>
-            <span>LinkedIn</span>
-          </a>
-        </div>
+        ⌘1–6 zakładki • ⌘F filtr • ⌘+/− tekst • Esc zamknij
       </div>
     </section>
 
     <!-- Main Navigation Tab Bar (Variant A) -->
-    <nav class="nav-tab-bar" id="mainTabBar" data-tiny-nodrag>
-      <button class="nav-tab active" type="button" data-tab="dashboard" title="Home — podsumowanie Maca, kółka i baterie">🏠 Home</button>
-      <button class="nav-tab" type="button" data-tab="procs" title="Procesy — CPU, RAM i Porty TCP">⚡ Procesy</button>
-      <button class="nav-tab" type="button" data-tab="disk" title="Dysk — pojemność, największe katalogi i pliki">💾 Dysk</button>
-      <button class="nav-tab" type="button" data-tab="cleaner" title="Cleaner — czyszczenie pamięci podręcznej i śmieci">🧹 Cleaner</button>
-      <button class="nav-tab" type="button" data-tab="network" title="Sieć — prędkość łącza i sygnał Wi-Fi">🌐 Sieć</button>
-      <button class="nav-tab" type="button" data-tab="sensors" title="Sensory — temperatury, GPU i zasilanie">🌡 Sensory</button>
+    <nav class="nav-tab-bar" id="mainTabBar" role="tablist" aria-label="Sekcje monitora" data-tiny-nodrag>
+      <button class="nav-tab active" type="button" role="tab" aria-selected="true" data-tab="dashboard" title="Home — podsumowanie Maca, kółka i baterie">🏠 Home</button>
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="procs" title="Procesy — CPU, RAM i Porty TCP">⚡ Procesy</button>
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="disk" title="Dysk — pojemność, największe katalogi i pliki">💾 Dysk</button>
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="cleaner" title="Cleaner — czyszczenie pamięci podręcznej i śmieci">🧹 Cleaner</button>
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="network" title="Sieć — prędkość łącza i sygnał Wi-Fi">🌐 Sieć</button>
+      <button class="nav-tab" type="button" role="tab" aria-selected="false" data-tab="sensors" title="Sensory — temperatury, GPU i zasilanie">🌡 Sensory</button>
     </nav>
 
     <!-- Subnav for Processes (CPU / RAM / Ports) — Fixed under tab bar -->
-    <div class="procs-subnav-bar" id="procsSubnav" hidden data-tiny-nodrag>
-      <button class="subnav-pill active" id="subtabCpu" type="button" data-procs-sub="top-cpu" title="Top 10 procesów obciążających procesor">💻 Procesor CPU</button>
-      <button class="subnav-pill" id="subtabRam" type="button" data-procs-sub="top-ram" title="Top 10 procesów zużywających pamięć RAM">🧠 Pamięć RAM</button>
-      <button class="subnav-pill" id="subtabPorts" type="button" data-procs-sub="dev" title="Nasłuchujące porty deweloperskie i Docker">⇄ Porty TCP (<span id="procsPortsCount">0</span>)</button>
+    <div class="procs-subnav-bar" id="procsSubnav" role="tablist" aria-label="Filtry procesów" hidden data-tiny-nodrag>
+      <button class="subnav-pill active" id="subtabCpu" type="button" role="tab" aria-selected="true" data-procs-sub="top-cpu" title="Top 10 procesów obciążających procesor">💻 CPU</button>
+      <button class="subnav-pill" id="subtabRam" type="button" role="tab" aria-selected="false" data-procs-sub="top-ram" title="Top 10 procesów zużywających pamięć RAM">🧠 RAM</button>
+      <button class="subnav-pill" id="subtabIo" type="button" role="tab" aria-selected="false" data-procs-sub="top-io" title="Top 10 procesów obciążających dysk SSD">💿 I/O</button>
+      <button class="subnav-pill" id="subtabPorts" type="button" role="tab" aria-selected="false" data-procs-sub="dev" title="Nasłuchujące porty deweloperskie i Docker">⇄ Porty (<span id="procsPortsCount">0</span>)</button>
     </div>
 
     <!-- Quick Search Filter for Processes & Ports -->
     <div class="procs-filter-bar" id="procsFilterBar" hidden data-tiny-nodrag>
-      <input type="search" class="procs-filter-input" id="procsFilterInput" placeholder="🔍 Filtruj proces, PID lub port..." autocomplete="off" spellcheck="false" />
+      <input type="search" class="procs-filter-input" id="procsFilterInput" aria-label="Filtruj proces, PID lub port" placeholder="🔍 Filtruj proces, PID lub port..." autocomplete="off" spellcheck="false" />
     </div>
 
     <!-- Quiet In-App Smart Alert Banner -->
-    <div class="smart-alert-banner" id="smartAlertBanner" hidden data-tiny-nodrag>
+    <div class="smart-alert-banner" id="smartAlertBanner" role="status" aria-live="polite" hidden data-tiny-nodrag>
       <div class="smart-alert-content">
         <div class="smart-alert-head">
           <span class="smart-alert-live-badge" id="smartAlertLiveBadge" hidden>
-            <span class="smart-alert-live-dot"></span>LIVE
+            <span class="smart-alert-live-dot" aria-hidden="true"></span>LIVE
           </span>
           <strong class="smart-alert-title" id="smartAlertTitle"></strong>
           <span class="smart-alert-time" id="smartAlertTime" hidden></span>
@@ -154,14 +189,14 @@
           <button class="smart-alert-action" id="btnSmartAlertAction" type="button" hidden></button>
         </div>
       </div>
-      <button class="smart-alert-close" id="btnDismissAlert" type="button" title="Zamknij alert">✕</button>
+      <button class="smart-alert-close" id="btnDismissAlert" type="button" aria-label="Zamknij alert" title="Zamknij alert">✕</button>
     </div>
 
     <!-- Always-Visible Top Section: macOS Battery-Style 4 Rings + Live Status Strip -->
     <section class="rings-panel" id="ringsPanel">
       <div class="mini-hud" id="miniHudSystem">
         <!-- CPU Ring (like macOS Battery Widget) -->
-        <div class="hud-tile active" data-jump="top-cpu" title="Kliknij, aby zobaczyć Top 10 procesów CPU">
+        <button type="button" class="hud-tile active" data-jump="top-cpu" title="Kliknij, aby zobaczyć Top 10 procesów CPU">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -179,10 +214,10 @@
             <span class="hud-label">CPU</span>
             <span class="hud-sub" id="hudCpuTemp">--°C</span>
           </div>
-        </div>
+        </button>
 
         <!-- RAM Ring -->
-        <div class="hud-tile" data-jump="top-ram" title="Kliknij, aby zobaczyć Top 10 procesów RAM">
+        <button type="button" class="hud-tile" data-jump="top-ram" title="Kliknij, aby zobaczyć Top 10 procesów RAM">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -199,10 +234,10 @@
             <span class="hud-label">RAM</span>
             <span class="hud-sub" id="hudRamUsed">0.0 GB</span>
           </div>
-        </div>
+        </button>
 
         <!-- GPU Ring -->
-        <div class="hud-tile" data-jump="power" title="Kliknij, aby zobaczyć GPU i Temperatury">
+        <button type="button" class="hud-tile" data-jump="power" title="Kliknij, aby zobaczyć GPU i Temperatury">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -219,10 +254,10 @@
             <span class="hud-label">GPU</span>
             <span class="hud-sub" id="hudGpuTemp">--°C</span>
           </div>
-        </div>
+        </button>
 
         <!-- Wi-Fi Ring -->
-        <div class="hud-tile" data-jump="network" title="Kliknij, aby zobaczyć Prędkość Internetu i Wi-Fi">
+        <button type="button" class="hud-tile" data-jump="network" title="Kliknij, aby zobaczyć Prędkość Internetu i Wi-Fi">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -239,13 +274,13 @@
             <span class="hud-label">WI-FI</span>
             <span class="hud-sub" id="hudWifiDbm">-- dBm</span>
           </div>
-        </div>
+        </button>
       </div>
 
       <!-- Always-Visible Battery Buttons (MacBook + Bluetooth Accessories) -->
       <div class="mini-hud bt-hud-row" id="miniHudBattery">
         <!-- Slot 0: MacBook Internal Battery -->
-        <div class="hud-tile bt-slot" id="btSlot0" data-jump="power" title="Bateria MacBooka — kliknij, aby otworzyć Bateria i Zasilanie">
+        <button type="button" class="hud-tile bt-slot" id="btSlot0" data-jump="power" title="Bateria MacBooka — kliknij, aby otworzyć Bateria i Zasilanie">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -257,10 +292,10 @@
           <div class="hud-meta">
             <span class="hud-label" id="hudBattLabel0">MacBook</span>
           </div>
-        </div>
+        </button>
 
         <!-- Slot 1: Bluetooth Accessory 1 -->
-        <div class="hud-tile bt-slot empty-slot" id="btSlot1" data-jump="power" title="Urządzenie Bluetooth #1">
+        <button type="button" class="hud-tile bt-slot empty-slot" id="btSlot1" data-jump="power" title="Urządzenie Bluetooth #1">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -272,10 +307,10 @@
           <div class="hud-meta">
             <span class="hud-label" id="hudBattLabel1">Bluetooth</span>
           </div>
-        </div>
+        </button>
 
         <!-- Slot 2: Bluetooth Accessory 2 -->
-        <div class="hud-tile bt-slot empty-slot" id="btSlot2" data-jump="power" title="Urządzenie Bluetooth #2">
+        <button type="button" class="hud-tile bt-slot empty-slot" id="btSlot2" data-jump="power" title="Urządzenie Bluetooth #2">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -287,10 +322,10 @@
           <div class="hud-meta">
             <span class="hud-label" id="hudBattLabel2">Bluetooth</span>
           </div>
-        </div>
+        </button>
 
         <!-- Slot 3: Bluetooth Accessory 3 -->
-        <div class="hud-tile bt-slot empty-slot" id="btSlot3" data-jump="power" title="Urządzenie Bluetooth #3">
+        <button type="button" class="hud-tile bt-slot empty-slot" id="btSlot3" data-jump="power" title="Urządzenie Bluetooth #3">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 56 56">
               <circle class="ring-bg" cx="28" cy="28" r="22" />
@@ -302,11 +337,11 @@
           <div class="hud-meta">
             <span class="hud-label" id="hudBattLabel3">Bluetooth</span>
           </div>
-        </div>
+        </button>
       </div>
 
       <!-- Always-Visible Disk Capacity (SSD/HDD) & System Cleaner Bar -->
-      <div class="disk-hud-bar" id="diskHudBar" data-jump="disk" title="Pojemność Dysku SSD — kliknij, aby przejść do szczegółów">
+      <div class="disk-hud-bar" id="diskHudBar" role="button" tabindex="0" data-jump="disk" title="Pojemność Dysku SSD — kliknij, aby przejść do szczegółów">
         <div class="disk-hud-left">
           <div class="disk-hud-top">
             <span class="disk-hud-title">💾 <b id="hudDiskName">Macintosh HD</b></span>
@@ -321,32 +356,29 @@
         </button>
       </div>
 
-      <!-- Live Status Strip inside Widget -->
+      <!-- Live Status Strip inside Widget (no duplicate Disk entry) -->
       <div class="mini-strip">
-        <div class="mini-strip-item" data-jump="network" title="Prędkość pobierania (kliknij, aby otworzyć sekcję Sieć)">
+        <button type="button" class="mini-strip-item" data-jump="network" title="Prędkość pobierania (kliknij, aby otworzyć sekcję Sieć)">
           <span class="strip-icon down">↓</span>
           <span class="strip-val" id="stripDown">0 KB/s</span>
-        </div>
+        </button>
         <div class="mini-strip-sep"></div>
-        <div class="mini-strip-item" data-jump="network" title="Prędkość wysyłania (kliknij, aby otworzyć sekcję Sieć)">
+        <button type="button" class="mini-strip-item" data-jump="network" title="Prędkość wysyłania (kliknij, aby otworzyć sekcję Sieć)">
           <span class="strip-icon up">↑</span>
           <span class="strip-val" id="stripUp">0 KB/s</span>
-        </div>
+        </button>
         <div class="mini-strip-sep"></div>
-        <div class="mini-strip-item" data-jump="network" title="Opóźnienie sieci Ping (kliknij, aby otworzyć sekcję Sieć)">
+        <button type="button" class="mini-strip-item" data-jump="network" title="Opóźnienie sieci Ping (kliknij, aby otworzyć sekcję Sieć)">
           <span class="strip-muted">Ping</span>
           <span class="strip-val" id="stripPing">--</span>
-        </div>
+        </button>
+        <div class="mini-strip-sep" id="stripVpnSep" hidden></div>
+        <span class="strip-vpn-pill" id="stripVpnBadge" hidden>🔒 VPN</span>
         <div class="mini-strip-sep"></div>
-        <div class="mini-strip-item" data-jump="disk" id="stripDiskItem" title="Pojemność dysku SSD/HDD i System Cleaner (kliknij, aby otworzyć)">
-          <span class="strip-muted">Dysk</span>
-          <span class="strip-val" id="stripDisk">--/-- GB</span>
-        </div>
-        <div class="mini-strip-sep"></div>
-        <div class="mini-strip-item" data-jump="dev" id="stripPortsItem" title="Aktywne porty TCP Localhost / Dev (kliknij, aby otworzyć Port Inspector)">
+        <button type="button" class="mini-strip-item" data-jump="dev" id="stripPortsItem" title="Aktywne porty TCP Localhost / Dev (kliknij, aby otworzyć Port Inspector)">
           <span class="strip-icon ports">⇄</span>
           <span class="strip-val" id="stripPorts">0</span>
-        </div>
+        </button>
       </div>
 
       <!-- Home Live Glance & Quick Actions Widget (Rich Overview) -->
@@ -368,52 +400,63 @@
         </div>
 
         <div class="home-chips-grid">
-          <div class="home-chip" data-jump="power" title="Sensory termiczne i temperatury — kliknij, aby otworzyć">
+          <button type="button" class="home-chip" data-jump="power" title="Sensory termiczne i temperatury — kliknij, aby otworzyć">
             <div class="chip-title">🌡 Termika SoC</div>
             <div class="chip-val" id="homeChipTemp">--°C</div>
             <div class="chip-sub" id="homeChipTempSub">CPU &amp; GPU OK</div>
-          </div>
-          <div class="home-chip" data-jump="power" title="Diagnostyka baterii i zasilanie — kliknij, aby otworzyć">
-            <div class="chip-title">🔋 Bateria</div>
+          </button>
+          <button type="button" class="home-chip" data-jump="power" title="Diagnostyka baterii i zasilanie — kliknij, aby otworzyć">
+            <div class="chip-title">🔋 Kondycja</div>
             <div class="chip-val" id="homeChipBatt">--%</div>
-            <div class="chip-sub" id="homeChipBattSub">Kondycja --%</div>
-          </div>
-          <div class="home-chip" data-jump="network" title="Parametry łącza i opóźnienie — kliknij, aby otworzyć">
-            <div class="chip-title">⚡ Ping / Łącze</div>
+            <div class="chip-sub" id="homeChipBattSub">-- cykli</div>
+          </button>
+          <button type="button" class="home-chip" data-jump="network" title="Parametry łącza i opóźnienie — kliknij, aby otworzyć">
+            <div class="chip-title">⚡ Ping / Jitter</div>
             <div class="chip-val" id="homeChipPing">-- ms</div>
-            <div class="chip-sub" id="homeChipNetSub">↓ 0 KB/s</div>
-          </div>
+            <div class="chip-sub" id="homeChipNetSub">Tx -- Mbps</div>
+          </button>
         </div>
 
         <div class="home-system-status-row" id="homeSysStatusRow">
-          <div class="home-sys-pill" data-jump="top-cpu" title="Poziom obciążenia systemu (Load Average 1m / 5m)">
+          <button type="button" class="home-sys-pill" data-jump="top-cpu" title="Poziom obciążenia systemu (Load Average 1m / 5m)">
             <span class="sys-dot dot-cyan"></span>
             <span class="sys-label">Load:</span>
             <strong class="sys-val" id="homeLoadAvg">0.00 / 0.00</strong>
-          </div>
-          <div class="home-sys-pill" data-jump="top-ram" title="Użycie pliku wymiany Swap">
+          </button>
+          <button type="button" class="home-sys-pill" data-jump="top-ram" title="Użycie pliku wymiany Swap">
             <span class="sys-dot dot-purple"></span>
             <span class="sys-label">Swap:</span>
             <strong class="sys-val" id="homeSwapVal">0 MB</strong>
-          </div>
-          <div class="home-sys-pill" data-jump="dev" title="Status środowiska deweloperskiego Docker">
+          </button>
+          <button type="button" class="home-sys-pill" data-jump="dev" title="Status środowiska deweloperskiego Docker">
             <span class="sys-dot" id="homeDockerDot"></span>
             <span class="sys-label">Docker:</span>
             <strong class="sys-val" id="homeDockerVal">Wył.</strong>
-          </div>
+          </button>
         </div>
+
+        <button type="button" class="home-insight-bar" id="homeInsightBar" hidden></button>
 
         <div class="home-actions-bar">
           <button class="home-action-btn" id="btnHomeCleanRam" type="button" title="Odświeża pamięć podręczną DNS (dscacheutil) i aktualizuje statystyki pamięci RAM">
             <span id="homeCleanRamLabel">🌐 Odśwież DNS</span>
           </button>
-          <button class="home-action-btn" id="btnHomeProcs" type="button" data-jump="top-cpu" title="Przejdź do pełnej listy procesów CPU i RAM">
-            ⚡ Procesy
+          <button class="home-action-btn" id="btnHomeSpeedtest" type="button" title="Przejdź do zakładki Sieć i uruchom szybki test łącza">
+            ⚡ Speedtest
           </button>
-          <button class="home-action-btn" id="btnHomeCleaner" type="button" data-jump="cleaner" title="Przejdź do Smart Cleanera">
-            🔍 Smart Cleaner
+          <button class="home-action-btn" id="btnHomeDiag" type="button" title="Eksportuj raport diagnostyczny diag.txt do Pobranych">
+            📋 Diag
           </button>
         </div>
+
+        <!-- Compact Live Top 3 CPU Processes on Home (balances tall widget cleanly) -->
+        <button type="button" class="home-top-procs" id="homeTopProcsCard" data-jump="top-cpu" title="Kliknij, aby zobaczyć wszystkie procesy CPU">
+          <div class="home-top-procs-head">
+            <span id="homeTopProcsTitle">⚡ Top procesy (CPU)</span>
+            <span class="home-top-procs-link" id="homeTopProcsLink">Wszystkie →</span>
+          </div>
+          <div class="top-procs-list" id="homeTopProcsList"></div>
+        </button>
       </div>
     </section>
 
@@ -430,12 +473,39 @@
           <span class="card-pill" id="dockerStateBadge">Docker: Wył.</span>
         </div>
 
+        <div class="top-procs-block" id="llmServersBlock" hidden>
+          <div class="top-procs-header">
+            <span id="llmHeaderLabel">🤖 Lokalne serwery LLM</span>
+            <span class="top-procs-cols" id="llmCols">Port • Pamięć</span>
+          </div>
+          <div class="top-procs-list" id="llmServersList"></div>
+        </div>
+
         <div class="top-procs-block ports-block">
           <div class="top-procs-header">
             <span id="portsCountLabel">Nasłuchujące porty TCP (0)</span>
             <span class="top-procs-cols">Adres • RAM • Kill</span>
           </div>
+          <div class="disk-tcc-partial-note" id="portsTruncatedNote" hidden></div>
           <div class="top-procs-list" id="portsList"></div>
+        </div>
+      </article>
+
+      <!-- DISK I/O TOP 10 PROCESSES -->
+      <article class="card" id="sec-io" data-cat="top-io">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-dot bg-purple"></span>
+            <h2 id="ioTitle">Dysk I/O — Top 10</h2>
+          </div>
+          <span class="card-pill" id="ioTotalBadge">0 B/s</span>
+        </div>
+        <div class="top-procs-block">
+          <div class="top-procs-header">
+            <span id="ioHeaderLabel">Top 10 procesów (Dysk I/O)</span>
+            <span class="top-procs-cols" id="ioCols">RAM • MB/s</span>
+          </div>
+          <div class="top-procs-list" id="topIoList"></div>
         </div>
       </article>
 
@@ -469,6 +539,12 @@
         </div>
 
         <div class="sparkline-wrap">
+          <div class="chart-range-bar" id="cpuChartRanges">
+            <button type="button" class="st-mode-pill active" data-range-sec="60">1m</button>
+            <button type="button" class="st-mode-pill" data-range-sec="900">15m</button>
+            <button type="button" class="st-mode-pill" data-range-sec="3600">1h</button>
+            <button type="button" class="st-mode-pill" data-range-sec="21600">6h</button>
+          </div>
           <canvas id="canvasCpu" width="310" height="44"></canvas>
         </div>
 
@@ -529,7 +605,10 @@
             <span class="card-dot bg-sky"></span>
             <h2>Prędkość Internetu</h2>
           </div>
-          <span class="card-pill" id="netIpBadge">en0 • —</span>
+          <div class="card-header-badges">
+            <span class="card-pill vpn-pill" id="netVpnBadge" hidden>🔒 VPN</span>
+            <span class="card-pill" id="netIpBadge">en0 • —</span>
+          </div>
         </div>
 
         <div class="net-hero-grid">
@@ -546,6 +625,12 @@
         </div>
 
         <div class="sparkline-wrap">
+          <div class="chart-range-bar" id="netChartRanges">
+            <button type="button" class="st-mode-pill active" data-range-sec="60">1m</button>
+            <button type="button" class="st-mode-pill" data-range-sec="900">15m</button>
+            <button type="button" class="st-mode-pill" data-range-sec="3600">1h</button>
+            <button type="button" class="st-mode-pill" data-range-sec="21600">6h</button>
+          </div>
           <canvas id="canvasNet" width="310" height="44"></canvas>
           <div class="sparkline-legend">
             <span><i class="leg-dot bg-emerald"></i> Pobieranie</span>
@@ -735,6 +820,14 @@
           <div class="top-procs-list" id="powerDrainList"></div>
         </div>
 
+        <div class="top-procs-block" id="sleepBlockersBlock" hidden>
+          <div class="top-procs-header">
+            <span id="sleepBlockersHeaderLabel">🌙 Blokady uśpienia (pmset)</span>
+            <span class="top-procs-cols" id="sleepBlockersCols">Powód</span>
+          </div>
+          <div class="top-procs-list" id="sleepBlockersList"></div>
+        </div>
+
         <div class="top-procs-block" id="btDevicesBlock">
           <div class="top-procs-header">
             <span id="btDevicesCountLabel">Baterie Bluetooth (0)</span>
@@ -793,6 +886,11 @@
             </div>
           </div>
 
+          <div class="disk-treemap-wrap" id="diskTreemapWrap" hidden>
+            <svg class="disk-treemap-svg" id="diskTreemapSvg" viewBox="0 0 320 14" preserveAspectRatio="none" role="img" aria-label="Rozkład miejsca w folderach"></svg>
+            <div class="disk-treemap-legend" id="diskTreemapLegend"></div>
+          </div>
+
           <div class="top-procs-header disk-sub-header">
             <span id="topDirsHeaderLabel">📁 Największe katalogi (Top 10)</span>
             <span class="top-procs-cols">Kliknij = wejdź • Rozmiar</span>
@@ -831,6 +929,11 @@
             </div>
           </div>
 
+          <label class="cleaner-skip-row">
+            <input type="checkbox" id="chkSkipRunning" checked />
+            <span id="lblSkipRunning">Pomiń otwarte aplikacje</span>
+          </label>
+
           <div class="top-procs-list" id="junkCategoriesList"></div>
 
           <div class="quick-action-bar" style="margin-top: 4px;">
@@ -841,6 +944,24 @@
       </article>
 
     </main>
+
+    <!-- Compact Single-Row Support Bar (Home only) -->
+    <footer class="app-support-footer" id="appSupportFooter" data-tiny-nodrag>
+      <span class="app-support-footer-label">
+        <span class="home-support-heart" aria-hidden="true">☕</span>
+        <span class="home-support-text" id="homeSupportText">Wesprzyj:</span>
+      </span>
+      <div class="home-support-links">
+        <a class="home-support-btn paypal-btn" id="btnSupportPaypal" href="https://paypal.me/wojtaczu" target="_blank" title="Postaw kawę przez PayPal.Me (paypal.me/wojtaczu)">
+          <span class="support-icon" aria-hidden="true">🅿️</span>
+          <span id="supportPaypalLabel">PayPal.Me</span>
+        </a>
+        <a class="home-support-btn linkedin-btn" id="btnSupportLinkedin" href="https://www.linkedin.com/in/wlatacz" target="_blank" title="Profil autora na LinkedIn (Wojciech Łatacz)">
+          <span class="support-icon" aria-hidden="true">💼</span>
+          <span>LinkedIn</span>
+        </a>
+      </div>
+    </footer>
   </div>
 
   <!-- Modern Floating Dark-Glass Tooltip (Variant A) -->
@@ -852,6 +973,6 @@
     <div class="tooltip-hint" id="tooltipHint" hidden></div>
   </div>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

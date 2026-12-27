@@ -1,5 +1,5 @@
 ========================================================================
-  Latata.Hub v1.4.0 — Instrukcja Instalacji dla macOS (Apple Silicon)
+  Latata.Hub v1.7.0 — Instrukcja Instalacji dla macOS (Apple Silicon)
 ========================================================================
 
 Dziękujemy za pobranie Latata.Hub!
@@ -35,8 +35,8 @@ systemowe -> Prywatność i ochrona -> przewiń na dół i kliknij
 ------------------------------------------------------------------------
   KROK 3: Język i szybkie wskazówki
 ------------------------------------------------------------------------
-* Zmiana języka (PL / EN): Kliknij przycisk [ 🇬🇧 EN / 🇵🇱 PL ] w lewym
-  górnym rogu okna widżetu, aby błyskawicznie przełączyć język.
+* Zmiana języka (PL / EN): Otwórz [ ⚙️ Ustawienia ] w prawym górnym
+  rogu okna widżetu i kliknij przycisk [ 🇬🇧 EN / 🇵🇱 PL ].
 * Pasek menu i widżet pulpitu: Aplikacja wyświetla okno telemetryczne
   na biurku oraz wskaźnik „CPU · RAM” w górnym pasku menu macOS.
 * Zawsze na wierzchu: Kliknij [ Przypnij ] w nagłówku, aby utrzymać

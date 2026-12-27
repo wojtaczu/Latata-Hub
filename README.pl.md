@@ -33,7 +33,7 @@
 
 Gotowa, skompilowana aplikacja dla **Apple Silicon (macOS 12 Monterey lub nowszy, M1/M2/M3/M4)** jest dostępna w sekcji GitHub Releases:
 
-[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.6.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
+[![Pobierz Latata.Hub](https://img.shields.io/badge/Pobierz-Latata.Hub_v1.7.0_(arm64)-0284c7?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip)
 
 1. Pobierz plik [`Latata.Hub-macos-arm64.zip`](https://github.com/wojtaczu/Latata-Hub/releases/latest/download/Latata.Hub-macos-arm64.zip).
 2. Rozpakuj i przeciągnij `Latata.Hub.app` do folderu `/Applications` (Programy).

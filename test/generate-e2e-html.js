@@ -1,6 +1,9 @@
 // Generates a fully self-contained test/e2e-ui.html for TINYJS_HTML
 const base = tjs.cwd || '.';
 const css = await tjs.readFile(base + '/src/frontend/style.css');
+const utilsJs = await tjs.readFile(base + '/src/frontend/js/utils.js');
+const i18nJs = await tjs.readFile(base + '/src/frontend/js/i18n.js');
+const tooltipsJs = await tjs.readFile(base + '/src/frontend/js/tooltips.js');
 const appJs = await tjs.readFile(base + '/src/frontend/app.js');
 const indexHtml = await tjs.readFile(base + '/src/frontend/index.html');
 
@@ -8,11 +11,20 @@ const dec = new TextDecoder();
 const enc = new TextEncoder();
 
 const cssText = dec.decode(css);
-const appJsText = dec.decode(appJs);
+const stripModuleSyntax = (code) =>
+  code
+    .replace(/^import\s+\{[^}]*\}\s+from\s+['"][^'"]+['"];\s*$/gm, '')
+    .replace(/^export\s+(?=(const|let|var|function|class|async\s+function)\b)/gm, '');
+const appJsText = [
+  stripModuleSyntax(dec.decode(utilsJs)),
+  stripModuleSyntax(dec.decode(i18nJs)),
+  stripModuleSyntax(dec.decode(tooltipsJs)),
+  stripModuleSyntax(dec.decode(appJs)),
+].join('\n\n');
 const indexHtmlText = dec.decode(indexHtml);
 
 // Extract the body content of index.html
-const bodyMatch = indexHtmlText.match(/<body[^>]*>([\s\S]*?)<script src="app\.js"><\/script>[\s\S]*?<\/body>/i);
+const bodyMatch = indexHtmlText.match(/<body[^>]*>([\s\S]*?)<script[^>]*src="app\.js"><\/script>[\s\S]*?<\/body>/i);
 const bodyContent = bodyMatch ? bodyMatch[1] : '';
 
 const e2eHtml = `<!doctype html>
@@ -132,13 +144,13 @@ ${appJsText}
         if (!hudCpuPct.textContent.includes('%') || !hudRamPct.textContent.includes('%')) throw new Error('HUD percentages not formatted');
       });
 
-      await test('Status strip displays speeds, Ping, Battery and SSD', () => {
+      await test('Status strip displays speeds, Ping and Ports', () => {
         const stripDown = document.getElementById('stripDown').textContent;
         const stripUp = document.getElementById('stripUp').textContent;
-        const stripDisk = document.getElementById('stripDisk').textContent;
+        const stripPorts = document.getElementById('stripPorts').textContent;
         if (!stripDown.includes('B/s')) throw new Error('stripDown invalid: ' + stripDown);
         if (!stripUp.includes('B/s')) throw new Error('stripUp invalid: ' + stripUp);
-        if (!stripDisk.includes('GB')) throw new Error('stripDisk invalid: ' + stripDisk);
+        if (isNaN(Number(stripPorts))) throw new Error('stripPorts invalid: ' + stripPorts);
       });
 
       // --- 3. Top 10 CPU Processes, App Icons & Kill Button ---
@@ -318,7 +330,7 @@ ${appJsText}
         
         const procsTab = document.querySelector('.nav-tab[data-tab="procs"]');
         const cleanerTab = document.querySelector('.nav-tab[data-tab="cleaner"]');
-        if (!procsTab.textContent.includes('Processes')) {
+        if (!procsTab.textContent.includes('Procs')) {
           throw new Error('Tab not translated to EN: ' + procsTab.textContent);
         }
         if (!cleanerTab.textContent.includes('Cleaner')) {

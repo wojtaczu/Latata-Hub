@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile-check native helper (strict warnings)
+        run: clang -Wall -Wextra -fsyntax-only -fobjc-arc src/native/macmon.m
+
+      - name: Build native helper
+        run: npm run build:native
+
+      - name: Install TinyJS CLI
+        run: |
+          curl -fsSL https://tinyjs.app/install | bash
+          echo "$HOME/.tinyjs/bin" >> "$GITHUB_PATH"
+
+      - name: Run Backend & Integrity E2E Suite
+        run: ./test/run-e2e.sh

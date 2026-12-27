@@ -21,6 +21,8 @@
 #include <net/if_dl.h>
 #include <net/if_mib.h>
 #include <arpa/inet.h>
+#include <poll.h>
+#include <unistd.h>
 
 typedef struct __IOHIDEvent *IOHIDEventRef;
 typedef struct __IOHIDServiceClient *IOHIDServiceClientRef;
@@ -104,17 +106,94 @@ static BOOL isProtectedCacheFolder(NSString *name) {
 static NSArray<NSDictionary *> *extraAppCacheTargets(NSString *home) {
     NSString *appSup = [home stringByAppendingPathComponent:@"Library/Application Support"];
     return @[
-        @{@"name": @"Brave Cache", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Cache"]},
-        @{@"name": @"Brave Code Cache", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Code Cache"]},
-        @{@"name": @"Brave ServiceWorker", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Service Worker/CacheStorage"]},
-        @{@"name": @"Chrome Cache", @"path": [appSup stringByAppendingPathComponent:@"Google/Chrome/Default/Cache"]},
-        @{@"name": @"Chrome Code Cache", @"path": [appSup stringByAppendingPathComponent:@"Google/Chrome/Default/Code Cache"]},
-        @{@"name": @"Discord Cache", @"path": [appSup stringByAppendingPathComponent:@"discord/Cache"]},
-        @{@"name": @"Discord Code Cache", @"path": [appSup stringByAppendingPathComponent:@"discord/Code Cache"]},
-        @{@"name": @"VS Code Cache", @"path": [appSup stringByAppendingPathComponent:@"Code/Cache"]},
-        @{@"name": @"VS Code CachedData", @"path": [appSup stringByAppendingPathComponent:@"Code/CachedData"]},
-        @{@"name": @"Spotify Cache", @"path": [appSup stringByAppendingPathComponent:@"Spotify/PersistentCache"]}
+        @{@"name": @"Brave Cache", @"bundleId": @"com.brave.Browser", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Cache"]},
+        @{@"name": @"Brave Code Cache", @"bundleId": @"com.brave.Browser", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Code Cache"]},
+        @{@"name": @"Brave ServiceWorker", @"bundleId": @"com.brave.Browser", @"path": [appSup stringByAppendingPathComponent:@"BraveSoftware/Brave-Browser/Default/Service Worker/CacheStorage"]},
+        @{@"name": @"Chrome Cache", @"bundleId": @"com.google.Chrome", @"path": [appSup stringByAppendingPathComponent:@"Google/Chrome/Default/Cache"]},
+        @{@"name": @"Chrome Code Cache", @"bundleId": @"com.google.Chrome", @"path": [appSup stringByAppendingPathComponent:@"Google/Chrome/Default/Code Cache"]},
+        @{@"name": @"Discord Cache", @"bundleId": @"com.hnc.Discord", @"path": [appSup stringByAppendingPathComponent:@"discord/Cache"]},
+        @{@"name": @"Discord Code Cache", @"bundleId": @"com.hnc.Discord", @"path": [appSup stringByAppendingPathComponent:@"discord/Code Cache"]},
+        @{@"name": @"VS Code Cache", @"bundleId": @"com.microsoft.VSCode", @"path": [appSup stringByAppendingPathComponent:@"Code/Cache"]},
+        @{@"name": @"VS Code CachedData", @"bundleId": @"com.microsoft.VSCode", @"path": [appSup stringByAppendingPathComponent:@"Code/CachedData"]},
+        @{@"name": @"Spotify Cache", @"bundleId": @"com.spotify.client", @"path": [appSup stringByAppendingPathComponent:@"Spotify/PersistentCache"]}
     ];
+}
+
+static NSSet<NSString *> *runningAppBundleIds(void) {
+    NSMutableSet<NSString *> *ids = [NSMutableSet set];
+    for (NSRunningApplication *app in [NSWorkspace sharedWorkspace].runningApplications) {
+        if (app.bundleIdentifier.length > 0) {
+            [ids addObject:app.bundleIdentifier];
+        }
+    }
+    return ids;
+}
+
+static void flushDnsCache(void) {
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/bin/dscacheutil";
+    task.arguments = @[@"-flushcache"];
+    @try {
+        [task launch];
+        [task waitUntilExit];
+    } @catch (id _) {}
+
+    NSTask *taskMdns = [[NSTask alloc] init];
+    taskMdns.launchPath = @"/usr/bin/killall";
+    taskMdns.arguments = @[@"-HUP", @"mDNSResponder"];
+    @try {
+        [taskMdns launch];
+        [taskMdns waitUntilExit];
+    } @catch (id _) {}
+}
+
+static NSDictionary *scanSleepBlockers(void) {
+    NSPipe *pipe = [NSPipe pipe];
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/bin/pmset";
+    task.arguments = @[@"-g", @"assertions"];
+    task.standardOutput = pipe;
+    task.standardError = [NSPipe pipe];
+    NSString *output = @"";
+    @try {
+        [task launch];
+        NSData *data = [[pipe fileHandleForReading] readDataToEndOfFile];
+        [task waitUntilExit];
+        if (data.length > 0) {
+            output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+        }
+    } @catch (id _) {
+        return @{@"ok": @(NO), @"blockers": @[]};
+    }
+
+    NSMutableArray<NSDictionary *> *blockers = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSRegularExpression *re = [NSRegularExpression
+        regularExpressionWithPattern:@"pid\\s+(\\d+)\\(([^)]+)\\):\\s+\\[[^\\]]+\\]\\s+([0-9:]+)\\s+(PreventUserIdleSystemSleep|PreventUserIdleDisplaySleep|NoIdleSleepAssertion|NoDisplaySleepAssertion)\\s+named:\\s+\"([^\"]+)\""
+        options:0
+        error:nil];
+    NSArray<NSTextCheckingResult *> *matches = [re matchesInString:output options:0 range:NSMakeRange(0, output.length)];
+    for (NSTextCheckingResult *m in matches) {
+        if (m.numberOfRanges < 6) continue;
+        int pid = [[output substringWithRange:[m rangeAtIndex:1]] intValue];
+        NSString *proc = [output substringWithRange:[m rangeAtIndex:2]];
+        NSString *dur = [output substringWithRange:[m rangeAtIndex:3]];
+        NSString *kind = [output substringWithRange:[m rangeAtIndex:4]];
+        NSString *reason = [output substringWithRange:[m rangeAtIndex:5]];
+        if ([proc isEqualToString:@"powerd"] || [proc isEqualToString:@"WindowServer"]) continue;
+        NSString *key = [NSString stringWithFormat:@"%d:%@:%@", pid, kind, reason];
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        [blockers addObject:@{
+            @"pid": @(pid),
+            @"name": proc ?: @"",
+            @"duration": dur ?: @"",
+            @"kind": kind ?: @"",
+            @"reason": reason ?: @""
+        }];
+        if (blockers.count >= 6) break;
+    }
+    return @{@"ok": @(YES), @"blockers": blockers};
 }
 
 static BOOL isStaleTempItem(NSString *fullPath, NSTimeInterval maxAgeSeconds) {
@@ -130,6 +209,7 @@ static NSDictionary *scanSystemJunk(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
 
     // 1. User App Caches (~/Library/Caches)
+    NSSet<NSString *> *runningIds = runningAppBundleIds();
     NSString *cachesDir = [home stringByAppendingPathComponent:@"Library/Caches"];
     uint64_t cachesBytes = 0;
     int cachesCount = 0;
@@ -145,7 +225,8 @@ static NSDictionary *scanSystemJunk(void) {
             if (sz >= 5 * 1024 * 1024) {
                 NSString *shortName = [[sub stringByReplacingOccurrencesOfString:@"com.apple." withString:@""]
                                        stringByReplacingOccurrencesOfString:@"com." withString:@""];
-                [topCacheItems addObject:@{@"name": shortName, @"bytes": @(sz)}];
+                BOOL isRun = [runningIds containsObject:sub];
+                [topCacheItems addObject:@{@"name": shortName, @"bytes": @(sz), @"path": full, @"running": @(isRun)}];
             }
         }
     }
@@ -155,7 +236,9 @@ static NSDictionary *scanSystemJunk(void) {
             cachesBytes += sz;
             cachesCount++;
             if (sz >= 5 * 1024 * 1024) {
-                [topCacheItems addObject:@{@"name": ext[@"name"], @"bytes": @(sz)}];
+                NSString *bid = ext[@"bundleId"] ?: @"";
+                BOOL isRun = bid.length > 0 && [runningIds containsObject:bid];
+                [topCacheItems addObject:@{@"name": ext[@"name"], @"bytes": @(sz), @"path": ext[@"path"], @"running": @(isRun)}];
             }
         }
     }
@@ -221,7 +304,7 @@ static NSDictionary *scanSystemJunk(void) {
             devBytes += sz;
             devCount++;
             [devFoundNames addObject:label];
-            [devItems addObject:@{@"name": label, @"bytes": @(sz)}];
+            [devItems addObject:@{@"name": label, @"bytes": @(sz), @"path": dp, @"running": @(NO)}];
         }
     }
     [devItems sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -291,7 +374,7 @@ static NSDictionary *scanSystemJunk(void) {
     };
 }
 
-static int removeDirectoryChildren(NSString *dirPath, BOOL (^shouldSkip)(NSString *itemName)) {
+static int removeDirectoryChildren(NSString *dirPath, BOOL (^shouldSkip)(NSString *itemName), uint64_t *outFreedBytes) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *items = [fm contentsOfDirectoryAtPath:dirPath error:nil];
     int removed = 0;
@@ -299,43 +382,58 @@ static int removeDirectoryChildren(NSString *dirPath, BOOL (^shouldSkip)(NSStrin
         if ([item isEqualToString:@"."] || [item isEqualToString:@".."]) continue;
         if (shouldSkip && shouldSkip(item)) continue;
         NSString *full = [dirPath stringByAppendingPathComponent:item];
+        uint64_t itemSz = outFreedBytes ? directorySizeFast(full) : 0;
         // Safely remove the item. If locked or open by an active process, skip safely without corrupting internal files.
         if ([fm removeItemAtPath:full error:nil]) {
             removed++;
+            if (outFreedBytes) *outFreedBytes += itemSz;
         }
     }
     return removed;
 }
 
-static NSDictionary *cleanSystemJunk(NSSet *selectedIds) {
-    NSDictionary *beforeScan = scanSystemJunk();
-    uint64_t beforeTotal = [beforeScan[@"totalBytes"] unsignedLongLongValue];
+static NSDictionary *cleanSystemJunk(NSSet *selectedIds, BOOL skipRunning) {
     NSString *home = NSHomeDirectory();
     int removedItems = 0;
+    int skippedRunning = 0;
+    uint64_t freedBytes = 0;
+    NSSet<NSString *> *runningIds = skipRunning ? runningAppBundleIds() : [NSSet set];
 
     if ([selectedIds containsObject:@"caches"]) {
         NSString *cachesDir = [home stringByAppendingPathComponent:@"Library/Caches"];
+        __block int localSkipped = 0;
         removedItems += removeDirectoryChildren(cachesDir, ^BOOL(NSString *item) {
-            return [item hasPrefix:@"."] || isProtectedCacheFolder(item);
-        });
+            if ([item hasPrefix:@"."] || isProtectedCacheFolder(item)) return YES;
+            if (skipRunning && [runningIds containsObject:item]) {
+                localSkipped++;
+                return YES;
+            }
+            return NO;
+        }, &freedBytes);
+        skippedRunning += localSkipped;
         for (NSDictionary *ext in extraAppCacheTargets(home)) {
-            removedItems += removeDirectoryChildren(ext[@"path"], nil);
+            NSString *bid = ext[@"bundleId"] ?: @"";
+            if (skipRunning && bid.length > 0 && [runningIds containsObject:bid]) {
+                skippedRunning++;
+                continue;
+            }
+            removedItems += removeDirectoryChildren(ext[@"path"], nil, &freedBytes);
         }
     }
 
     if ([selectedIds containsObject:@"logs"]) {
         removedItems += removeDirectoryChildren([home stringByAppendingPathComponent:@"Library/Logs"], ^BOOL(NSString *item) {
             return [item hasPrefix:@"."];
-        });
+        }, &freedBytes);
         removedItems += removeDirectoryChildren([home stringByAppendingPathComponent:@"Library/Application Support/CrashReporter"], ^BOOL(NSString *item) {
             return [item hasPrefix:@"."];
-        });
+        }, &freedBytes);
     }
 
     if ([selectedIds containsObject:@"trash"]) {
         removedItems += removeDirectoryChildren([home stringByAppendingPathComponent:@".Trash"], ^BOOL(NSString *item) {
             return [item isEqualToString:@".DS_Store"];
-        });
+        }, &freedBytes);
     }
 
     if ([selectedIds containsObject:@"dev"]) {
@@ -348,7 +446,7 @@ static NSDictionary *cleanSystemJunk(NSSet *selectedIds) {
             [home stringByAppendingPathComponent:@".gradle/caches"]
         ];
         for (NSString *dd in devDirs) {
-            removedItems += removeDirectoryChildren(dd, nil);
+            removedItems += removeDirectoryChildren(dd, nil, &freedBytes);
         }
     }
 
@@ -361,26 +459,19 @@ static NSDictionary *cleanSystemJunk(NSSet *selectedIds) {
             }
             NSString *full = [tmpDir stringByAppendingPathComponent:item];
             return !isStaleTempItem(full, 86400.0);
-        });
-        // Flush DNS cache
-        NSTask *task = [[NSTask alloc] init];
-        task.launchPath = @"/usr/bin/dscacheutil";
-        task.arguments = @[@"-flushcache"];
-        @try {
-            [task launch];
-            [task waitUntilExit];
-            removedItems++;
-        } @catch (id _) {}
+        }, &freedBytes);
+        // Flush DNS cache consistently with --flush-cache
+        flushDnsCache();
+        removedItems++;
     }
 
     NSDictionary *afterScan = scanSystemJunk();
-    uint64_t afterTotal = [afterScan[@"totalBytes"] unsignedLongLongValue];
-    uint64_t freedBytes = (beforeTotal > afterTotal) ? (beforeTotal - afterTotal) : 0;
 
     return @{
         @"ok": @(YES),
         @"freedBytes": @(freedBytes),
         @"removedItems": @(removedItems),
+        @"skippedRunning": @(skippedRunning),
         @"scan": afterScan
     };
 }
@@ -432,7 +523,8 @@ static void runSingleFtsPass(
     NSMutableArray<NSDictionary *> *topFiles,
     uint64_t *outTotalBytes,
     BOOL *outPermissionDenied,
-    BOOL *outTimedOut
+    BOOL *outTimedOut,
+    BOOL *outTruncated
 ) {
     char *paths[2] = { (char *)[scanRoot fileSystemRepresentation], NULL };
     FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
@@ -481,6 +573,7 @@ static void runSingleFtsPass(
                     }
                 }
                 if (visitedCount > 180000 && ent->fts_level >= 5) {
+                    if (outTruncated) *outTruncated = YES;
                     fts_set(fts, ent, FTS_SKIP);
                     continue;
                 }
@@ -598,13 +691,14 @@ static NSDictionary *scanDiskUsage(NSString *customPath) {
     uint64_t totalRootBytes = 0;
     BOOL permissionDenied = NO;
     BOOL timedOut = NO;
+    BOOL truncated = NO;
 
-    runSingleFtsPass(rootPath, home, isHomeRoot, maxItems, 10.0, candidateDirs, topFiles, &totalRootBytes, &permissionDenied, &timedOut);
+    runSingleFtsPass(rootPath, home, isHomeRoot, maxItems, 10.0, candidateDirs, topFiles, &totalRootBytes, &permissionDenied, &timedOut, &truncated);
 
     // Fallback if root directory listing was restricted (e.g. inside test sandbox)
     if (isHomeRoot && candidateDirs.count == 0 && topFiles.count == 0 && !permissionDenied && !timedOut) {
         if ([fm fileExistsAtPath:@"/Applications"]) {
-            runSingleFtsPass(@"/Applications", home, NO, maxItems, 5.0, candidateDirs, topFiles, &totalRootBytes, NULL, &timedOut);
+            runSingleFtsPass(@"/Applications", home, NO, maxItems, 5.0, candidateDirs, topFiles, &totalRootBytes, NULL, &timedOut, &truncated);
         }
     }
 
@@ -624,7 +718,8 @@ static NSDictionary *scanDiskUsage(NSString *customPath) {
         @"topDirs": topDirsResult,
         @"topFiles": topFiles,
         @"permissionDenied": @(permissionDenied),
-        @"timedOut": @(timedOut)
+        @"timedOut": @(timedOut),
+        @"truncated": @(truncated)
     };
 }
 
@@ -764,23 +859,19 @@ int main(int argc, const char * argv[]) {
         }
 
         if (argc >= 2 && strcmp(argv[1], "--flush-cache") == 0) {
-            NSTask *task = [[NSTask alloc] init];
-            task.launchPath = @"/usr/bin/dscacheutil";
-            task.arguments = @[@"-flushcache"];
-            @try {
-                [task launch];
-                [task waitUntilExit];
-            } @catch (id _) {}
-
-            NSTask *taskMdns = [[NSTask alloc] init];
-            taskMdns.launchPath = @"/usr/bin/killall";
-            taskMdns.arguments = @[@"-HUP", @"mDNSResponder"];
-            @try {
-                [taskMdns launch];
-                [taskMdns waitUntilExit];
-            } @catch (id _) {}
+            flushDnsCache();
 
             NSDictionary *res = @{@"ok": @(YES)};
+            NSData *d = [NSJSONSerialization dataWithJSONObject:res options:0 error:nil];
+            if (d) {
+                fwrite(d.bytes, 1, d.length, stdout);
+                fwrite("\n", 1, 1, stdout);
+            }
+            return 0;
+        }
+
+        if (argc >= 2 && strcmp(argv[1], "--sleep-blockers") == 0) {
+            NSDictionary *res = scanSleepBlockers();
             NSData *d = [NSJSONSerialization dataWithJSONObject:res options:0 error:nil];
             if (d) {
                 fwrite(d.bytes, 1, d.length, stdout);
@@ -802,9 +893,14 @@ int main(int argc, const char * argv[]) {
         if (argc >= 2 && strcmp(argv[1], "--clean-junk") == 0) {
             NSSet *allowed = [NSSet setWithArray:@[@"caches", @"logs", @"trash", @"dev", @"temp"]];
             NSMutableSet *sel = [NSMutableSet set];
+            BOOL skipRunning = NO;
             BOOL invalidArg = (argc < 3);
             for (int i = 2; i < argc; i++) {
                 NSString *arg = [NSString stringWithUTF8String:argv[i]];
+                if ([arg isEqualToString:@"--skip-running"]) {
+                    skipRunning = YES;
+                    continue;
+                }
                 if (!arg || ![allowed containsObject:arg]) {
                     invalidArg = YES;
                     break;
@@ -812,7 +908,7 @@ int main(int argc, const char * argv[]) {
                 [sel addObject:arg];
             }
             NSDictionary *res = (!invalidArg && sel.count > 0)
-                ? cleanSystemJunk(sel)
+                ? cleanSystemJunk(sel, skipRunning)
                 : @{@"ok": @(NO), @"error": @"INVALID_CATEGORIES"};
             NSData *d = [NSJSONSerialization dataWithJSONObject:res options:0 error:nil];
             if (d) {
@@ -853,7 +949,35 @@ int main(int argc, const char * argv[]) {
             return 0;
         }
 
+        BOOL compactProcs = NO;
+        BOOL streamMode = NO;
+        int streamIntervalMs = 1000;
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--compact") == 0) {
+                compactProcs = YES;
+            } else if (strcmp(argv[i], "--stream") == 0) {
+                streamMode = YES;
+                compactProcs = YES;
+                if (i + 1 < argc) {
+                    char *endp = NULL;
+                    long ms = strtol(argv[i + 1], &endp, 10);
+                    if (endp != argv[i + 1] && *endp == '\0' && ms >= 250 && ms <= 10000) {
+                        streamIntervalMs = (int)ms;
+                    }
+                }
+            }
+        }
+
+        NSMutableDictionary *pidMetaCache = [NSMutableDictionary dictionary];
+        NSMutableDictionary *prevCpuNsMap = [NSMutableDictionary dictionary];
+        NSMutableDictionary *prevIoMap = [NSMutableDictionary dictionary];
+        double prevSampleTs = 0;
+
+        while (true) {
+        @autoreleasepool {
         NSMutableDictionary *root = [NSMutableDictionary dictionary];
+        double sampleNowTs = CFAbsoluteTimeGetCurrent();
+        double dtSec = (prevSampleTs > 0) ? MAX(0.1, sampleNowTs - prevSampleTs) : 0;
 
         // 1. CPU topology extra info (P-cores / E-cores / chip brand)
         int pCores = 0, eCores = 0;
@@ -973,6 +1097,8 @@ int main(int argc, const char * argv[]) {
         NSString *primaryIf = scPrimaryIf ?: @"en0";
         NSString *fallbackIp = nil;
         NSString *fallbackIf = nil;
+        BOOL vpnActive = (scPrimaryIf && ([scPrimaryIf hasPrefix:@"utun"] || [scPrimaryIf hasPrefix:@"ppp"] || [scPrimaryIf hasPrefix:@"ipsec"]));
+        NSString *vpnIf = vpnActive ? scPrimaryIf : @"";
         if (getifaddrs(&ifap) == 0) {
             for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
                 if (!ifa->ifa_name || !ifa->ifa_addr) continue;
@@ -983,12 +1109,15 @@ int main(int argc, const char * argv[]) {
                 struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
                 if (!inet_ntop(AF_INET, &sin->sin_addr, addrBuf, sizeof(addrBuf))) continue;
                 NSString *ipStr = [NSString stringWithUTF8String:addrBuf];
+                if (!vpnActive && ([name hasPrefix:@"utun"] || [name hasPrefix:@"ppp"] || [name hasPrefix:@"ipsec"]) &&
+                    ![ipStr hasPrefix:@"169.254."] && ![ipStr isEqualToString:@"127.0.0.1"]) {
+                    vpnActive = YES;
+                    vpnIf = name;
+                }
                 if (scPrimaryIf && [name isEqualToString:scPrimaryIf]) {
                     primaryIp = ipStr;
                     primaryIf = name;
-                    break;
-                }
-                if ([name hasPrefix:@"en"] && ![ipStr hasPrefix:@"169.254."] && !fallbackIp) {
+                } else if ([name hasPrefix:@"en"] && ![ipStr hasPrefix:@"169.254."] && !fallbackIp) {
                     fallbackIp = ipStr;
                     fallbackIf = name;
                 }
@@ -1006,7 +1135,9 @@ int main(int argc, const char * argv[]) {
             @"interface": primaryIf,
             @"ip": primaryIp,
             @"router": routerIp,
-            @"dns": dnsServer
+            @"dns": dnsServer,
+            @"vpnActive": @(vpnActive),
+            @"vpnInterface": vpnIf ?: @""
         };
 
         // 4. Wi-Fi extended details via CoreWLAN
@@ -1098,46 +1229,48 @@ int main(int argc, const char * argv[]) {
         // 6. Temperatures (IOHIDEventSystemClient)
         NSDictionary *match = @{@"PrimaryUsagePage": @(0xff00), @"PrimaryUsage": @(5)};
         IOHIDEventSystemClientRef hidSystem = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
-        IOHIDEventSystemClientSetMatching(hidSystem, (__bridge CFDictionaryRef)match);
-        CFArrayRef services = IOHIDEventSystemClientCopyServices(hidSystem);
         double pSum = 0, eSum = 0, gpuSum = 0, socSum = 0, nandSum = 0, battSum = 0;
         int pCnt = 0, eCnt = 0, gpuCnt = 0, socCnt = 0, nandCnt = 0, battCnt = 0;
         double maxDie = 0;
-        if (services) {
-            CFIndex sCount = CFArrayGetCount(services);
-            for (CFIndex i = 0; i < sCount; i++) {
-                IOHIDServiceClientRef sc = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
-                CFStringRef nameRef = IOHIDServiceClientCopyProperty(sc, CFSTR("Product"));
-                IOHIDEventRef event = IOHIDServiceClientCopyEvent(sc, 15, 0, 0);
-                if (nameRef && event) {
-                    NSString *sName = (__bridge NSString *)nameRef;
-                    double t = IOHIDEventGetFloatValue(event, (15 << 16));
-                    if (t > 10.0 && t < 125.0) {
-                        if ([sName hasPrefix:@"pACC"]) {
-                            pSum += t; pCnt++;
-                            if (t > maxDie) maxDie = t;
-                        } else if ([sName hasPrefix:@"eACC"]) {
-                            eSum += t; eCnt++;
-                            if (t > maxDie) maxDie = t;
-                        } else if ([sName hasPrefix:@"GPU MTR"]) {
-                            gpuSum += t; gpuCnt++;
-                            if (t > maxDie) maxDie = t;
-                        } else if ([sName containsString:@"SOC"] || [sName hasPrefix:@"PMU tdie"] || [sName hasPrefix:@"PMU2 tdie"]) {
-                            socSum += t; socCnt++;
-                            if (t > maxDie) maxDie = t;
-                        } else if ([sName hasPrefix:@"NAND"]) {
-                            nandSum += t; nandCnt++;
-                        } else if ([sName containsString:@"battery"]) {
-                            battSum += t; battCnt++;
+        if (hidSystem) {
+            IOHIDEventSystemClientSetMatching(hidSystem, (__bridge CFDictionaryRef)match);
+            CFArrayRef services = IOHIDEventSystemClientCopyServices(hidSystem);
+            if (services) {
+                CFIndex sCount = CFArrayGetCount(services);
+                for (CFIndex i = 0; i < sCount; i++) {
+                    IOHIDServiceClientRef sc = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+                    CFStringRef nameRef = IOHIDServiceClientCopyProperty(sc, CFSTR("Product"));
+                    IOHIDEventRef event = IOHIDServiceClientCopyEvent(sc, 15, 0, 0);
+                    if (nameRef && event) {
+                        NSString *sName = (__bridge NSString *)nameRef;
+                        double t = IOHIDEventGetFloatValue(event, (15 << 16));
+                        if (t > 10.0 && t < 125.0) {
+                            if ([sName hasPrefix:@"pACC"]) {
+                                pSum += t; pCnt++;
+                                if (t > maxDie) maxDie = t;
+                            } else if ([sName hasPrefix:@"eACC"]) {
+                                eSum += t; eCnt++;
+                                if (t > maxDie) maxDie = t;
+                            } else if ([sName hasPrefix:@"GPU MTR"]) {
+                                gpuSum += t; gpuCnt++;
+                                if (t > maxDie) maxDie = t;
+                            } else if ([sName containsString:@"SOC"] || [sName hasPrefix:@"PMU tdie"] || [sName hasPrefix:@"PMU2 tdie"]) {
+                                socSum += t; socCnt++;
+                                if (t > maxDie) maxDie = t;
+                            } else if ([sName hasPrefix:@"NAND"]) {
+                                nandSum += t; nandCnt++;
+                            } else if ([sName containsString:@"battery"]) {
+                                battSum += t; battCnt++;
+                            }
                         }
                     }
+                    if (nameRef) CFRelease(nameRef);
+                    if (event) CFRelease(event);
                 }
-                if (nameRef) CFRelease(nameRef);
-                if (event) CFRelease(event);
+                CFRelease(services);
             }
-            CFRelease(services);
+            CFRelease(hidSystem);
         }
-        CFRelease(hidSystem);
 
         double cpuAvg = (pCnt + eCnt > 0) ? ((pSum + eSum) / (pCnt + eCnt)) : (socCnt > 0 ? socSum / socCnt : 0);
         NSProcessInfoThermalState thermalState = [[NSProcessInfo processInfo] thermalState];
@@ -1269,6 +1402,10 @@ int main(int argc, const char * argv[]) {
         NSString *dockerEngine = @"Docker";
         BOOL caffeinateActive = NO;
         pid_t caffeinatePid = 0;
+        int portsTruncated = 0;
+        NSMutableSet *activePids = [NSMutableSet set];
+        NSMutableDictionary *nextCpuNsMap = [NSMutableDictionary dictionary];
+        NSMutableDictionary *nextIoMap = [NSMutableDictionary dictionary];
 
         int numPids = proc_listallpids(NULL, 0);
         if (numPids > 0) {
@@ -1284,31 +1421,70 @@ int main(int argc, const char * argv[]) {
                 for (int i = 0; i < actualPids; i++) {
                     pid_t pid = pids[i];
                     if (pid <= 0 || pid == selfPid) continue;
-
-                    char pathBuf[PROC_PIDPATHINFO_MAXSIZE] = {0};
-                    NSString *fullPath = nil;
-                    NSString *procName = nil;
-                    if (proc_pidpath(pid, pathBuf, sizeof(pathBuf)) > 0) {
-                        fullPath = [NSString stringWithUTF8String:pathBuf];
-                        procName = [fullPath lastPathComponent];
-                    }
-                    if (!procName || procName.length == 0) {
-                        char nameBuf[256] = {0};
-                        if (proc_name(pid, nameBuf, sizeof(nameBuf)) > 0) {
-                            procName = [NSString stringWithUTF8String:nameBuf];
-                        }
-                    }
-                    if (!procName || procName.length == 0) continue;
-
-                    NSString *appPath = extractAppBundlePath(fullPath);
+                    NSNumber *pidKey = @(pid);
+                    [activePids addObject:pidKey];
 
                     uint64_t memBytes = 0;
                     uint64_t cpuNs = 0;
+                    uint64_t diskReadBytes = 0;
+                    uint64_t diskWriteBytes = 0;
+                    uint64_t startAbs = 0;
                     struct rusage_info_v4 ri;
                     if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) == 0) {
                         memBytes = ri.ri_phys_footprint;
                         uint64_t cpuTicks = ri.ri_user_time + ri.ri_system_time;
                         cpuNs = (cpuTicks * tb.numer) / tb.denom;
+                        diskReadBytes = ri.ri_diskio_bytesread;
+                        diskWriteBytes = ri.ri_diskio_byteswritten;
+                        startAbs = ri.ri_proc_start_abstime;
+                    }
+
+                    NSDictionary *cachedMeta = pidMetaCache[pidKey];
+                    NSString *fullPath = nil;
+                    NSString *procName = nil;
+                    NSString *appPath = nil;
+                    if (cachedMeta && [cachedMeta[@"startAbs"] unsignedLongLongValue] == startAbs && startAbs > 0) {
+                        fullPath = cachedMeta[@"fullPath"];
+                        procName = cachedMeta[@"name"];
+                        appPath = cachedMeta[@"appPath"];
+                    } else {
+                        char pathBuf[PROC_PIDPATHINFO_MAXSIZE] = {0};
+                        if (proc_pidpath(pid, pathBuf, sizeof(pathBuf)) > 0) {
+                            fullPath = [NSString stringWithUTF8String:pathBuf];
+                            procName = [fullPath lastPathComponent];
+                        }
+                        if (!procName || procName.length == 0) {
+                            char nameBuf[256] = {0};
+                            if (proc_name(pid, nameBuf, sizeof(nameBuf)) > 0) {
+                                procName = [NSString stringWithUTF8String:nameBuf];
+                            }
+                        }
+                        appPath = extractAppBundlePath(fullPath);
+                        if (procName && procName.length > 0 && startAbs > 0) {
+                            pidMetaCache[pidKey] = @{
+                                @"startAbs": @(startAbs),
+                                @"fullPath": fullPath ?: @"",
+                                @"name": procName,
+                                @"appPath": appPath ?: @""
+                            };
+                        }
+                    }
+                    if (!procName || procName.length == 0) continue;
+
+                    uint64_t ioTotal = diskReadBytes + diskWriteBytes;
+                    nextCpuNsMap[pidKey] = @(cpuNs);
+                    nextIoMap[pidKey] = @(ioTotal);
+                    uint64_t cpuDelta = 0;
+                    uint64_t ioDelta = 0;
+                    if (dtSec > 0) {
+                        NSNumber *prevC = prevCpuNsMap[pidKey];
+                        if (prevC && cpuNs >= [prevC unsignedLongLongValue]) {
+                            cpuDelta = cpuNs - [prevC unsignedLongLongValue];
+                        }
+                        NSNumber *prevI = prevIoMap[pidKey];
+                        if (prevI && ioTotal >= [prevI unsignedLongLongValue]) {
+                            ioDelta = ioTotal - [prevI unsignedLongLongValue];
+                        }
                     }
 
                     // Check if this is a Docker / OrbStack / Colima engine process
@@ -1330,7 +1506,10 @@ int main(int argc, const char * argv[]) {
 
                     // Scan open file descriptors of this process for listening TCP sockets (skipped with --no-ports)
                     int fdBufSize = skipPorts ? 0 : proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
-                    if (fdBufSize > 0 && fdBufSize < 1024 * 64) {
+                    if (fdBufSize >= 1024 * 512) {
+                        portsTruncated++;
+                    }
+                    if (fdBufSize > 0 && fdBufSize < 1024 * 512) {
                         struct proc_fdinfo *fdInfo = (struct proc_fdinfo *)malloc(fdBufSize);
                         if (fdInfo) {
                             int actualFdBytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fdInfo, fdBufSize);
@@ -1383,22 +1562,60 @@ int main(int argc, const char * argv[]) {
                         }
                     }
 
-                    if (memBytes >= 2 * 1024 * 1024 || cpuNs >= 50000000ULL) {
+                    if (memBytes >= 2 * 1024 * 1024 || cpuNs >= 50000000ULL || ioDelta > 0) {
                         [procsArray addObject:@{
                             @"pid": @(pid),
                             @"name": procName,
                             @"appPath": appPath ?: @"",
                             @"binPath": fullPath ?: @"",
                             @"mem": @(memBytes),
-                            @"cpuNs": @(cpuNs)
+                            @"cpuNs": @(cpuNs),
+                            @"cpuDelta": @(cpuDelta),
+                            @"ioDelta": @(ioDelta),
+                            @"diskReadBytes": @(diskReadBytes),
+                            @"diskWriteBytes": @(diskWriteBytes)
                         }];
                     }
                 }
                 free(pids);
             }
         }
-        root[@"processes"] = procsArray;
+        // Evict dead PIDs from metadata cache
+        if (pidMetaCache.count > activePids.count + 32) {
+            NSMutableArray *staleKeys = [NSMutableArray array];
+            for (NSNumber *k in pidMetaCache) {
+                if (![activePids containsObject:k]) [staleKeys addObject:k];
+            }
+            [pidMetaCache removeObjectsForKeys:staleKeys];
+        }
+        prevCpuNsMap = nextCpuNsMap;
+        prevIoMap = nextIoMap;
+        prevSampleTs = sampleNowTs;
+
+        NSArray *outProcs = procsArray;
+        if (compactProcs && procsArray.count > 25) {
+            NSMutableDictionary *selectedByPid = [NSMutableDictionary dictionary];
+            NSArray *byCpu = [procsArray sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSComparisonResult c = [b[@"cpuDelta"] compare:a[@"cpuDelta"]];
+                if (c != NSOrderedSame) return c;
+                return [b[@"cpuNs"] compare:a[@"cpuNs"]];
+            }];
+            NSArray *byMem = [procsArray sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                return [b[@"mem"] compare:a[@"mem"]];
+            }];
+            NSArray *byIo = [procsArray sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                return [b[@"ioDelta"] compare:a[@"ioDelta"]];
+            }];
+            for (NSUInteger k = 0; k < MIN((NSUInteger)15, byCpu.count); k++) selectedByPid[byCpu[k][@"pid"]] = byCpu[k];
+            for (NSUInteger k = 0; k < MIN((NSUInteger)15, byMem.count); k++) selectedByPid[byMem[k][@"pid"]] = byMem[k];
+            for (NSUInteger k = 0; k < MIN((NSUInteger)15, byIo.count); k++) {
+                if ([byIo[k][@"ioDelta"] unsignedLongLongValue] > 0) selectedByPid[byIo[k][@"pid"]] = byIo[k];
+            }
+            outProcs = [selectedByPid allValues];
+        }
+        root[@"processes"] = outProcs;
         root[@"ports"] = portsArray;
+        root[@"portsTruncated"] = @(portsTruncated);
         root[@"docker"] = @{
             @"running": @(dockerRunning),
             @"memoryBytes": @(dockerMemBytes),
@@ -1581,7 +1798,39 @@ int main(int argc, const char * argv[]) {
         if (jsonData) {
             fwrite(jsonData.bytes, 1, jsonData.length, stdout);
             fwrite("\n", 1, 1, stdout);
+            fflush(stdout);
         }
+        } // @autoreleasepool
+        if (!streamMode) break;
+
+        // Sleep until next tick while accepting stdin control lines ("ports:1", "ports:0", "quit")
+        struct pollfd pfd;
+        pfd.fd = STDIN_FILENO;
+        pfd.events = POLLIN;
+        int waitMs = streamIntervalMs;
+        double loopStart = CFAbsoluteTimeGetCurrent();
+        while (waitMs > 0) {
+            int pr = poll(&pfd, 1, waitMs);
+            if (pr > 0) {
+                if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+                    return 0;
+                }
+                if (pfd.revents & POLLIN) {
+                    char cmdBuf[128] = {0};
+                    ssize_t n = read(STDIN_FILENO, cmdBuf, sizeof(cmdBuf) - 1);
+                    if (n <= 0) {
+                        return 0; // Parent closed stdin — exit cleanly
+                    }
+                    NSString *cmd = [[NSString stringWithUTF8String:cmdBuf] lowercaseString];
+                    if ([cmd containsString:@"quit"]) return 0;
+                    if ([cmd containsString:@"ports:1"]) skipPorts = NO;
+                    if ([cmd containsString:@"ports:0"]) skipPorts = YES;
+                }
+            }
+            double elapsedMs = (CFAbsoluteTimeGetCurrent() - loopStart) * 1000.0;
+            waitMs = streamIntervalMs - (int)elapsedMs;
+        }
+        } // while (true)
     }
     return 0;
 }

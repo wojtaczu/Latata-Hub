@@ -1,5 +1,5 @@
 ========================================================================
-  Latata.Hub v1.4.0 — Installation Guide for macOS (Apple Silicon)
+  Latata.Hub v1.7.0 — Installation Guide for macOS (Apple Silicon)
 ========================================================================
 
 Thank you for downloading Latata.Hub!
@@ -32,8 +32,8 @@ System Settings -> Privacy & Security -> scroll down and click
 ------------------------------------------------------------------------
   STEP 3: Language & Quick Tips
 ------------------------------------------------------------------------
-* Interface Language: Click the [ 🇬🇧 EN / 🇵🇱 PL ] pill button in the
-  top-left header of the widget to switch between English and Polish.
+* Interface Language: Open [ ⚙️ Settings ] in the top-right header and
+  click the [ 🇬🇧 EN / 🇵🇱 PL ] pill button to switch between English and Polish.
 * Menu Bar & Desktop Widget: Latata.Hub runs both on your desktop and in
   the top macOS Menu Bar (showing live CPU & RAM percentages).
 * Pin Always on Top: Click [ Pin ] in the header to float the widget

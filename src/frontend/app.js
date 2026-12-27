@@ -1,778 +1,9 @@
-const $ = (id) => document.getElementById(id);
-
-const esc = (s) =>
-  String(s ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
-  );
-
-const HISTORY_LEN = 45;
-const cpuHistory = new Array(HISTORY_LEN).fill(0);
-const netDownHistory = new Array(HISTORY_LEN).fill(0);
-const netUpHistory = new Array(HISTORY_LEN).fill(0);
-
-const RING_CIRCUMFERENCE = 2 * Math.PI * 22; // ~138.23
-
-function setRing(el, percent) {
-  if (!el) return;
-  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
-  const offset = RING_CIRCUMFERENCE * (1 - clamped / 100);
-  el.style.strokeDashoffset = offset.toFixed(2);
-}
-
-function fmtUnitBytes(bytes, decimals = 1, base = 1024) {
-  const b = Number(bytes) || 0;
-  if (b <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(b) / Math.log(base)));
-  const val = b / Math.pow(base, i);
-  return `${val.toFixed(i === 0 ? 0 : decimals)} ${units[i]}`;
-}
-
-function fmtBytes(bytes, decimals = 1) {
-  return fmtUnitBytes(bytes, decimals, 1024);
-}
-
-function fmtDiskBytes(bytes, decimals = 1) {
-  return fmtUnitBytes(bytes, decimals, 1000);
-}
-
-function fmtGB(bytes, decimals = 1) {
-  const gb = (Number(bytes) || 0) / (1024 * 1024 * 1024);
-  return `${gb.toFixed(decimals)} GB`;
-}
-
-function fmtDiskGB(bytes, decimals = 1) {
-  const gb = (Number(bytes) || 0) / 1e9;
-  return `${gb.toFixed(decimals)} GB`;
-}
-
-function fmtSpeedParts(bytesPerSec) {
-  const bps = Number(bytesPerSec) || 0;
-  if (bps >= 1024 * 1024) {
-    return {
-      num: (bps / (1024 * 1024)).toFixed(2),
-      unit: 'MB/s',
-      short: `${(bps / (1024 * 1024)).toFixed(1)} MB/s`,
-    };
-  }
-  if (bps >= 1024) {
-    return {
-      num: (bps / 1024).toFixed(1),
-      unit: 'KB/s',
-      short: `${Math.round(bps / 1024)} KB/s`,
-    };
-  }
-  return {
-    num: String(Math.round(bps)),
-    unit: 'B/s',
-    short: `${Math.round(bps)} B/s`,
-  };
-}
-
-function fmtUptime(sec) {
-  const s = Math.max(0, Math.floor(Number(sec) || 0));
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
-function tempClass(tempC) {
-  if (!tempC || tempC <= 0) return '';
-  if (tempC >= 80) return 'hot';
-  if (tempC >= 62) return 'warm';
-  return 'cool';
-}
-
-function applyTempEl(el, tempC, prefix = '') {
-  if (!el) return;
-  if (!tempC || tempC <= 0) {
-    el.textContent = `${prefix}--°C`;
-    el.className = 't-val';
-    return;
-  }
-  el.textContent = `${prefix}${tempC.toFixed(1)}°C`;
-  el.className = `t-val ${tempClass(tempC)}`;
-}
-
-function drawSparkline(canvas, seriesList, maxFloor = 100) {
-  if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  const w = rect.width || 310;
-  const h = rect.height || 42;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  const ctx = canvas.getContext('2d');
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, w, h);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-  ctx.lineWidth = 1;
-  for (let i = 1; i <= 2; i++) {
-    const y = (h / 3) * i;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-
-  let peak = maxFloor;
-  for (const s of seriesList) {
-    for (const v of s.data) {
-      if (v > peak) peak = v;
-    }
-  }
-  if (peak <= 0) peak = 1;
-
-  for (const s of seriesList) {
-    const pts = s.data;
-    const len = pts.length;
-    if (len < 2) continue;
-
-    ctx.beginPath();
-    for (let i = 0; i < len; i++) {
-      const x = (i / (len - 1)) * w;
-      const y = h - 3 - Math.min(1, Math.max(0, pts[i] / peak)) * (h - 7);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = s.stroke;
-    ctx.lineWidth = 1.8;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-
-    if (s.fill) {
-      ctx.lineTo(w, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, s.fillTop);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.fill();
-    }
-  }
-
-  ctx.restore();
-}
-
+import { $, esc, safeHtml, rawHtml, HISTORY_LEN, cpuHistory, netDownHistory, netUpHistory, setRing, fmtBytes, fmtDiskBytes, fmtGB, fmtDiskGB, fmtSpeedParts, fmtUptime, tempClass, applyTempEl, drawSparkline, fileIconForExt, junkCatIcon, btKindIcon } from './js/utils.js';
+import { I18N } from './js/i18n.js';
+import { TOOLTIP_DICTIONARY } from './js/tooltips.js';
 
 let currentLang = localStorage.getItem('latata_lang') || 'pl';
 let latestTelemetrySnap = null;
-
-const I18N = {
-  pl: {
-    langToggle: '🇬🇧 EN',
-    langToggleTitle: 'Przełącz język na angielski (Switch to English)',
-    liveDotTitle: 'Połączono z backendem txiki.js',
-    liveDotStaleTitle: (sec) => `Opóźnione dane z macmon (${sec}s temu)`,
-    liveDotErrorTitle: 'Brak świeżych danych z macmon / backendu',
-    killConfirmLabel: 'Tak?',
-    killSystemWarn: (name, pid) => `⚠️ Proces systemowy: ${name} (PID ${pid}) — kliknij 2× aby zakończyć`,
-    diskTimeoutPartial: '⏱ Skan przerwany po 10s — pokazuję częściowe wyniki. Wejdź w mniejszy podfolder.',
-    tooltipsOnTitle: 'Wskazówki (Tooltipy): Włączone (kliknij, aby wyłączyć)',
-    tooltipsOffTitle: 'Wskazówki (Tooltipy): Wyłączone (kliknij, aby włączyć)',
-    caffeinateOnTitle: 'Tryb Caffeinate: AKTYWNY (Mac i ekran nie zasną — kliknij, aby wyłączyć)',
-    caffeinateOffTitle: 'Tryb Caffeinate: blokuj usypianie ekranu i Maca (Wył.)',
-    pin: 'Przypnij',
-    pinned: 'Przypięto',
-    pinTitle: 'Przypnij zawsze na wierzchu (Always on Top)',
-    expand: 'Rozwiń',
-    collapse: 'Zwiń',
-    compactTitle: 'Dopasowany rozmiar (356×548) / Pełna kolumna (356×760)',
-    settingsBtnTitle: 'Ustawienia i preferencje',
-    settingsTitle: '⚙️ Ustawienia',
-    lblSetLang: 'Język / Language',
-    lblSetTooltips: 'Podpowiedzi (Tooltipy)',
-    lblSetAutostart: 'Start przy logowaniu',
-    lblSetThermalProfile: 'Profil alertów temp.',
-    lblSetBatt80: 'Alert ładowania 80%',
-    settingsShortcutsHint: '⌘1–6 zakładki • ⌘F filtr • R odśwież • Esc zamknij',
-    thermalProfileQuietTitle: 'Cichy (próg 92°C — np. MacBook Air)',
-    thermalProfileStdTitle: 'Standard (próg 85°C)',
-    thermalProfileAggTitle: 'Wczesny (próg 80°C)',
-    lblSetTrayMode: 'Pasek menu (Tray)',
-    incidentsBtnTitle: 'Historia incydentów (24h)',
-    incidentsTitle: '🕘 Historia incydentów (24h)',
-    incidentsClear: 'Wyczyść',
-    incidentsEmpty: 'Brak zapisanych incydentów w ostatnich 24h.',
-    powerDrainHeader: '⚡ Top obciążenie energii (CPU)',
-    powerDrainCols: 'Proces • % CPU',
-    tempPeakPrefix: 'max',
-    junkExpandTitle: 'Pokaż największe katalogi w tej kategorii',
-
-    tabHome: '🏠 Home',
-    tabHomeTitle: 'Home — podsumowanie Maca, kółka i baterie',
-    tabProcs: '⚡ Procesy',
-    tabProcsTitle: 'Procesy — CPU, RAM i Porty TCP',
-    tabDisk: '💾 Dysk',
-    tabDiskTitle: 'Dysk — pojemność, największe katalogi i pliki',
-    tabCleaner: '🧹 Cleaner',
-    tabCleanerTitle: 'Cleaner — czyszczenie pamięci podręcznej i śmieci',
-    tabNetwork: '🌐 Sieć',
-    tabNetworkTitle: 'Sieć — prędkość łącza i sygnał Wi-Fi',
-    tabSensors: '🌡 Sensory',
-    tabSensorsTitle: 'Sensory — temperatury, GPU i zasilanie',
-
-    subtabCpu: '💻 Procesor CPU',
-    subtabCpuTitle: 'Top 10 procesów obciążających procesor',
-    subtabRam: '🧠 Pamięć RAM',
-    subtabRamTitle: 'Top 10 procesów zużywających pamięć RAM',
-    subtabPorts: '⇄ Porty TCP',
-    subtabPortsTitle: 'Nasłuchujące porty deweloperskie i Docker',
-
-    hudCpuJumpTitle: 'Kliknij, aby zobaczyć Top 10 procesów CPU',
-    hudRamJumpTitle: 'Kliknij, aby zobaczyć Top 10 procesów RAM',
-    hudGpuJumpTitle: 'Kliknij, aby zobaczyć GPU i Temperatury',
-    hudWifiJumpTitle: 'Kliknij, aby zobaczyć Prędkość Internetu i Wi-Fi',
-    hudBatt0JumpTitle: 'Bateria MacBooka — kliknij, aby otworzyć Bateria i Zasilanie',
-    hudBtDevice: 'Urządzenie Bluetooth',
-    hudBtEmpty: 'Brak kolejnego urządzenia Bluetooth z raportowaniem baterii',
-    hudDiskJumpTitle: 'Pojemność Dysku SSD — kliknij, aby przejść do szczegółów',
-    hudCleanerBtnTitle: 'Oczyść system ze śmieci (w stylu CCleaner / Mac Sai)',
-    hudFree: 'Wolne',
-    hudFrom: 'z',
-    hudCleaner: 'Cleaner',
-
-    stripDownTitle: 'Prędkość pobierania (kliknij, aby otworzyć sekcję Sieć)',
-    stripUpTitle: 'Prędkość wysyłania (kliknij, aby otworzyć sekcję Sieć)',
-    stripPingTitle: 'Opóźnienie sieci Ping (kliknij, aby otworzyć sekcję Sieć)',
-    stripBattTitle: 'Stan baterii (kliknij, aby otworzyć sensory)',
-    stripDiskTitle: 'Pojemność dysku SSD/HDD i System Cleaner (kliknij, aby otworzyć)',
-    stripPortsTitle: 'Aktywne porty TCP Localhost / Dev (kliknij, aby otworzyć Port Inspector)',
-
-    glanceMac: 'Mac:',
-    glanceUptime: 'Uptime:',
-    glanceNet: 'Sieć:',
-    glanceTooltips: 'Tooltipy:',
-    glanceTooltipsTitle: 'Wskazówki (Tooltipy) — kliknij, aby włączyć lub wyłączyć',
-    chipThermalTitle: 'Sensory termiczne i temperatury — kliknij, aby otworzyć',
-    chipThermalName: '🌡 Termika SoC',
-    chipThermalOk: 'W normie',
-    chipThermalWarm: 'Podwyższona',
-    chipThermalHot: 'Wysoka temp.',
-    chipBattTitle: 'Diagnostyka baterii i zasilanie — kliknij, aby otworzyć',
-    chipBattName: '🔋 Bateria',
-    chipBattHealth: 'Kondycja',
-    chipBattCharging: 'Ładowanie ⚡',
-    chipNetTitle: 'Parametry łącza i opóźnienie — kliknij, aby otworzyć',
-    chipNetName: '⚡ Ping / Łącze',
-    pillLoadTitle: 'Poziom obciążenia systemu (Load Average 1m / 5m)',
-    pillSwapTitle: 'Użycie pliku wymiany Swap',
-    pillDockerTitle: 'Status środowiska deweloperskiego Docker',
-    pillAutostartTitle: 'Uruchamiaj automatycznie przy starcie systemu macOS (Launch at Login) — kliknij, aby przełączyć',
-    dockerOn: 'Aktywny',
-    dockerOff: 'Wył.',
-    autostartLabel: 'Auto:',
-    autostartOn: 'Wł.',
-    autostartOff: 'Wył.',
-    autostartApproval: 'Zatwierdź',
-    autostartApprovalHint: 'Wymaga zatwierdzenia w Ustawieniach systemowych → Ogólne → Elementy logowania',
-    homeCleanRamBtn: '🌐 Odśwież DNS',
-    homeCleanRamTitle: 'Odświeża pamięć podręczną DNS (dscacheutil). System macOS sam zarządza buforami RAM.',
-    homeProcsBtn: '⚡ Procesy',
-    homeCleanerBtn: '🔍 Smart Cleaner',
-    supportHeader: 'Podoba Ci się Latata.Hub? Wesprzyj twórcę!',
-    supportPaypalBtn: 'PayPal.Me',
-    supportPaypalTitle: 'Postaw wirtualną kawę przez PayPal.Me (paypal.me/wojtaczu)',
-    supportLinkedinTitle: 'Profil autora na LinkedIn (Wojciech Łatacz)',
-
-    portsTitle: 'Porty Localhost & Dev',
-    portsHeaderLabel: (n) => `Nasłuchujące porty TCP (${n})`,
-    portsCols: 'Adres • RAM • Kill',
-    portsEmpty: 'Brak aktywnych nasłuchujących portów TCP',
-    portsFilterPlaceholder: '🔍 Filtruj proces, PID lub port...',
-    openPortBrowserTitle: (port) => `Otwórz http://localhost:${port} w przeglądarce`,
-    noFilterMatches: 'Brak wyników pasujących do filtra',
-    killPortTitle: (name, pid, port) => `Zwolnij port :${port} — zakończ ${name} (PID ${pid})`,
-
-    cpuTitle: 'Procesor (CPU) — Top 10',
-    cpuHeaderLabel: 'Top 10 procesów (CPU)',
-    cpuCols: 'RAM • % CPU',
-    cpuCoresTitle: 'Rdzenie (Efficiency E + Performance P)',
-    killProcTitle: (name, pid) => `Zakończ proces ${name} (PID ${pid}) • Kliknij z ⌥ Option aby wymusić (kill -9)`,
-
-    ramTitle: 'Pamięć RAM — Top 10',
-    ramHeaderLabel: 'Top 10 procesów (Pamięć RAM)',
-    ramCols: 'Udział • Zużycie',
-    ramPressureNorm: 'Ciśnienie: Niskie',
-    ramPressureMed: 'Ciśnienie: Średnie',
-    ramPressureCrit: 'Ciśnienie: Kryt.',
-    ramFree: 'Wolne',
-    ramCache: 'Cache',
-    ramUsage: 'Zużycie',
-    ramSwap: 'Swap',
-    ramLegendApp: 'App:',
-    ramLegendSys: 'Sys:',
-    ramLegendComp: 'Komp:',
-    ramCleanStatusDefault: 'Odświeżanie pamięci podręcznej DNS (macOS sam zarządza RAM)',
-    ramCleanBtn: '🌐 Odśwież DNS',
-    ramCleanBtnTitle: 'Opróżnij pamięć podręczną DNS (dscacheutil) i odśwież podgląd RAM',
-    ramCleanRunning: 'Odświeżanie...',
-    ramCleanDone: (free) => `Odświeżono DNS • aktualnie wolne: ${free}`,
-    ramCleanError: 'Błąd podczas odświeżania DNS',
-
-    netTitle: 'Prędkość Internetu',
-    netDownLabel: 'POBIERANIE',
-    netUpLabel: 'WYSYŁANIE',
-    netLegendDown: 'Pobieranie',
-    netLegendUp: 'Wysyłanie',
-    speedtestReady: 'Speedtest Cloudflare gotowy',
-    speedtestBtn: 'Testuj łącze',
-    speedtestRunning: 'Test...',
-    stModeQuick: '⚡ Szybki',
-    stModeQuickTitle: 'Szybki test (próbka 15 MB)',
-    stModeStandard: '⚖️ Standard',
-    stModeStandardTitle: 'Standardowy test (próbka 50 MB)',
-    stModeLong: '🔥 15s',
-    stModeLongTitle: 'Długi test stabilności łącza (15 sekund pełnego obciążenia)',
-    speedtestMeasuringPing: 'Pomiar opóźnienia i stabilności (Ping & Jitter)...',
-    speedtestUploading: 'Pomiar wysyłania (Upload)...',
-    speedtestHistoryTitle: 'Ostatnie pomiary',
-    speedtestDownloading: (mbps, remSec) =>
-      remSec != null ? `Pobieranie: ${mbps} Mbps (pozostało ${remSec}s)...` : `Pobieranie próbki: ${mbps} Mbps...`,
-    speedtestDoneResult: (mbps, mBps, lat, jit, peak) =>
-      `↓ ${mbps} Mbps (${mBps} MB/s)${peak && Number(peak) > Number(mbps) * 1.05 ? ` • Peak ${peak}` : ''} • Ping ${lat} ms${jit != null ? ` (±${jit} ms)` : ''}`,
-    speedtestError: (err) => `Błąd testu prędkości: ${err}`,
-
-    wifiTitle: 'Siła sygnału Wi-Fi',
-    wifiQuality: 'Jakość',
-    wifiQuality_none: 'Brak sygnału',
-    wifiQuality_excellent: 'Doskonała',
-    wifiQuality_very_good: 'Bardzo dobra',
-    wifiQuality_good: 'Dobra',
-    wifiQuality_fair: 'Średnia',
-    wifiQuality_poor: 'Słaba',
-    wifiInterface: 'Interfejs',
-    killFailed: 'Błąd zakończenia procesu',
-    wifiBand: 'Pasmo',
-    wifiChannel: 'Kanał',
-    wifiSignal: 'Sygnał (RSSI)',
-    wifiNoise: 'Szum (Noise)',
-    wifiSnr: 'Odstęp SNR',
-    netRouterLabel: 'Brama (Router)',
-    netDnsLabel: 'Serwer DNS',
-    netSessionLabel: 'Sesja (↓ / ↑)',
-    wifiNone: 'Brak sieci',
-
-    gpuTitle: 'GPU i Temperatury',
-    thermalOk: 'Termika: OK',
-    thermalWarm: 'Termika: Ciepło',
-    thermalHot: 'Termika: Gorąco',
-    vramUsed: 'VRAM',
-    vramAlloc: 'Alokacja',
-    tempCpuAvg: 'CPU Średnia',
-    tempCoresPE: 'Rdzenie P/E',
-    tempGpu: 'Grafika GPU',
-    tempSoc: 'SoC Max Die',
-    tempSsd: 'Dysk SSD',
-    tempBatt: 'Bateria',
-
-    battTitle: 'Bateria i Zasilanie',
-    battCharging: (w) => `Ładowanie ⚡ (${w}W)`,
-    battAdapter: 'Zasilacz 🔌',
-    battOnBattery: 'Na baterii 🔋',
-    battHealth: 'Kondycja',
-    battCycles: 'Cykle',
-    battPowerLoad: 'Pobór mocy',
-    battPowerIn: 'Wejście USB-C',
-    battVoltAmp: 'Napięcie/Prąd',
-    battBtHeader: (n) => `Baterie Bluetooth (${n})`,
-    battBtCols: 'Poziom naładowania',
-    battBtEmpty: 'Brak połączonych akcesoriów Bluetooth z baterią',
-    battCalculating: 'Obliczanie czasu...',
-    battToFull: 'do pełnego',
-    battRemaining: 'pozostało',
-    battChargingCell: 'Ładowanie ogniwa',
-    battMainsPower: 'Zasilanie sieciowe',
-    battDischarging: 'Praca na baterii',
-    btCharging: '⚡ Ładowanie',
-    btHeadset: 'Słuchawka BT (HFP)',
-    btConnected: 'Połączono',
-    btLeftShort: 'Lewa',
-    btRightShort: 'Prawa',
-    btCaseShort: 'Etui',
-    btLeftFull: 'Lewa (L)',
-    btRightFull: 'Prawa (P)',
-    btCaseFull: 'Etui (Case)',
-    hudDiskFallback: 'Dysk SSD',
-    diskParentBtn: '↑ W górę',
-    diskParentTitle: 'Wróć poziom wyżej',
-    homeFolderDisplay: '~ (Katalog domowy)',
-    alertDismissTitle: 'Zamknij alert (wycisza ten incydent)',
-    alertCulpritPrefix: 'Winowajca:',
-
-    diskTitle: (name) => `Dysk (${name}) & Pojemność`,
-    diskOccupied: 'zajęte',
-    diskFreeSuffix: 'GB wolne',
-    diskOccupiedLabel: 'Zajęte',
-    diskPurgeableBuf: 'Bufory APFS',
-    diskTemp: 'Temp. SSD',
-    diskUptime: 'Uptime',
-    diskSysVolume: 'Dysk systemowy',
-    diskExtVolume: (m) => `Dysk zewn. (${m})`,
-    diskFreeVolume: 'wolne',
-    diskUsageTitle: 'Największe katalogi i pliki',
-    diskScopeHome: '🏠 Domowy (~)',
-    diskScopeApps: '🚀 Aplikacje',
-    diskScopeDownloads: '📥 Pobrane',
-    diskScopeDesktop: '🖥 Biurko',
-    diskDirsHeader: (n) => `📁 Największe katalogi (${n})`,
-    diskDirsCols: 'Kliknij = wejdź • Rozmiar',
-    diskFilesHeader: (n) => `📄 Największe pliki (${n})`,
-    diskFilesCols: 'Lokalizacja • Rozmiar',
-    diskDirsEmpty: 'Brak podkatalogów w tej lokalizacji',
-    diskFilesEmpty: 'Brak dużych plików w tej lokalizacji',
-    diskTccPermissionDenied: '🔒 Dostęp do tego folderu jest zablokowany przez zabezpieczenia macOS (TCC).',
-    diskTccBtn: '⚙️ Zezwól na dostęp w Ustawieniach systemowych',
-    diskScanning: 'Skanowanie...',
-    diskScanError: 'Błąd skanowania',
-    revealInFinder: 'Pokaż w Finderze',
-
-    cleanerTitle: '🧹 Czyszczenie Systemu (Smart Cleaner)',
-    cleanerScanning: 'Skanowanie...',
-    cleanerToRecover: (bytes) => `Do odzyskania: ${bytes}`,
-    cleanerPrompt: 'Zaznacz kategorie śmieci do usunięcia',
-    cleanerScanBtn: '🔍 Skanuj',
-    cleanerCleanBtn: '🧹 Wyczyść',
-    cleanerCleanBtnBytes: (b) => `🧹 Wyczyść (${b})`,
-    cleanerScanningProgress: 'Skanowanie katalogów Cache, Logów, Kosza i Dev...',
-    cleanerScanFinished: (b) => `Skan zakończony: wykryto ${b} śmieci`,
-    cleanerScanError: 'Błąd podczas skanowania plików tymczasowych',
-    cleanerSelectWarning: 'Zaznacz przynajmniej jedną kategorię do wyczyszczenia!',
-    cleanerConfirmBtn: '⚠️ Potwierdź usunięcie',
-    cleanerConfirmBoth: 'Wybrano opróżnienie Kosza i pliki tymczasowe. Kliknij ponownie, aby potwierdzić.',
-    cleanerConfirmTrash: 'Wybrano opróżnienie Kosza! Kliknij ponownie, aby potwierdzić.',
-    cleanerConfirmTemp: 'Wybrano pliki tymczasowe (/tmp). Kliknij ponownie, aby potwierdzić.',
-    cleanerTrashConfirm: 'Opróżnienie Kosza trwale usunie wszystkie pliki z folderu ~/.Trash.\n\nCzy na pewno chcesz kontynuować?',
-    cleanerCleaning: 'Czyszczenie...',
-    cleanerCleaningProgress: 'Usuwanie zaznaczonych śmieci i czyszczenie DNS...',
-    cleanerSuccess: (freed, items) => `✅ Oczyszczono ${freed} (${items} elementów)!`,
-    cleanerSuccessNoBytes: (items) => `✅ Wyczyszczono (${items} elementów + cache DNS)!`,
-    cleanerError: 'Błąd podczas czyszczenia wybranych kategorii',
-    cleanerDnsDesc: 'Szybkie odświeżenie pamięci podręcznej DNS (dscacheutil)',
-
-    catCachesTitle: 'Pamięć podręczna aplikacji',
-    catCachesSub: '~/Library/Caches + App Support (Brave/Chrome/Discord/VS Code/Spotify)',
-    catDevTitle: 'Cache deweloperski i pakietów',
-    catDevSub: 'npm, pip, Homebrew, Xcode DerivedData',
-    catLogsTitle: 'Logi i raporty błędów',
-    catLogsSub: '~/Library/Logs & CrashReporter',
-    catTrashTitle: 'Kosz systemowy',
-    catTrashSub: (count) => count > 0 ? `~/.Trash (${count} elementów)` : '~/.Trash (Kosz jest pusty)',
-    catTempTitle: 'Pliki tymczasowe i Cache DNS',
-    catTempSub: 'Pliki tymczasowe macOS + dscacheutil DNS',
-  },
-  en: {
-    langToggle: '🇵🇱 PL',
-    langToggleTitle: 'Switch language to Polish (Przełącz na polski)',
-    liveDotTitle: 'Connected to txiki.js backend',
-    liveDotStaleTitle: (sec) => `Delayed telemetry from macmon (${sec}s ago)`,
-    liveDotErrorTitle: 'No fresh data from macmon / backend',
-    killConfirmLabel: 'Sure?',
-    killSystemWarn: (name, pid) => `⚠️ System process: ${name} (PID ${pid}) — click twice to terminate`,
-    diskTimeoutPartial: '⏱ Scan stopped after 10s — showing partial results. Drill into a smaller subfolder.',
-    tooltipsOnTitle: 'Tips & Tooltips: ON (click to disable)',
-    tooltipsOffTitle: 'Tips & Tooltips: OFF (click to enable)',
-    caffeinateOnTitle: 'Caffeinate Mode: ACTIVE (Mac & screen won\'t sleep — click to disable)',
-    caffeinateOffTitle: 'Caffeinate Mode: prevent Mac & screen sleep (Off)',
-    pin: 'Pin',
-    pinned: 'Pinned',
-    pinTitle: 'Keep Always on Top',
-    expand: 'Expand',
-    collapse: 'Collapse',
-    compactTitle: 'Compact widget (356×548) / Full column (356×760)',
-    settingsBtnTitle: 'Settings & Preferences',
-    settingsTitle: '⚙️ Settings',
-    lblSetLang: 'Language / Język',
-    lblSetTooltips: 'Tips & Tooltips',
-    lblSetAutostart: 'Launch at Login',
-    lblSetThermalProfile: 'Thermal alert profile',
-    lblSetBatt80: '80% charge alert',
-    settingsShortcutsHint: '⌘1–6 tabs • ⌘F filter • R refresh • Esc close',
-    thermalProfileQuietTitle: 'Quiet (92°C threshold — e.g. MacBook Air)',
-    thermalProfileStdTitle: 'Standard (85°C threshold)',
-    thermalProfileAggTitle: 'Early (80°C threshold)',
-    lblSetTrayMode: 'Menu bar (Tray)',
-    incidentsBtnTitle: 'Incident log (24h)',
-    incidentsTitle: '🕘 Incident Log (24h)',
-    incidentsClear: 'Clear',
-    incidentsEmpty: 'No recorded incidents in the last 24h.',
-    powerDrainHeader: '⚡ Top Energy Draw (CPU)',
-    powerDrainCols: 'Process • % CPU',
-    tempPeakPrefix: 'peak',
-    junkExpandTitle: 'Preview largest folders in this category',
-
-    tabHome: '🏠 Home',
-    tabHomeTitle: 'Home — Mac overview, status rings & batteries',
-    tabProcs: '⚡ Processes',
-    tabProcsTitle: 'Processes — CPU, RAM & TCP Ports',
-    tabDisk: '💾 Disk',
-    tabDiskTitle: 'Disk — capacity, largest folders & files',
-    tabCleaner: '🧹 Cleaner',
-    tabCleanerTitle: 'Cleaner — cache & system junk removal',
-    tabNetwork: '🌐 Network',
-    tabNetworkTitle: 'Network — speed & Wi-Fi signal metrics',
-    tabSensors: '🌡 Sensors',
-    tabSensorsTitle: 'Sensors — thermals, GPU & power telemetry',
-
-    subtabCpu: '💻 CPU Processor',
-    subtabCpuTitle: 'Top 10 processes consuming CPU',
-    subtabRam: '🧠 RAM Memory',
-    subtabRamTitle: 'Top 10 processes consuming RAM memory',
-    subtabPorts: '⇄ TCP Ports',
-    subtabPortsTitle: 'Listening developer ports & Docker containers',
-
-    hudCpuJumpTitle: 'Click to inspect Top 10 CPU processes',
-    hudRamJumpTitle: 'Click to inspect Top 10 RAM processes',
-    hudGpuJumpTitle: 'Click to inspect GPU & Thermals',
-    hudWifiJumpTitle: 'Click to inspect Network Speed & Wi-Fi',
-    hudBatt0JumpTitle: 'MacBook Battery — click to open Battery & Power',
-    hudBtDevice: 'Bluetooth Device',
-    hudBtEmpty: 'No additional Bluetooth device reporting battery',
-    hudDiskJumpTitle: 'SSD Storage Capacity — click for details',
-    hudCleanerBtnTitle: 'Clean system junk (CCleaner / Mac Sai style)',
-    hudFree: 'Free',
-    hudFrom: 'of',
-    hudCleaner: 'Cleaner',
-
-    stripDownTitle: 'Download speed (click to open Network section)',
-    stripUpTitle: 'Upload speed (click to open Network section)',
-    stripPingTitle: 'Network Ping latency (click to open Network section)',
-    stripBattTitle: 'Battery level (click to open Sensors)',
-    stripDiskTitle: 'SSD/HDD Storage & System Cleaner (click to open)',
-    stripPortsTitle: 'Active Localhost / Dev TCP ports (click to open Port Inspector)',
-
-    glanceMac: 'Mac:',
-    glanceUptime: 'Uptime:',
-    glanceNet: 'Net:',
-    glanceTooltips: 'Tooltips:',
-    glanceTooltipsTitle: 'Tips & Tooltips — click to toggle ON/OFF',
-    chipThermalTitle: 'Thermal sensors & temperatures — click to inspect',
-    chipThermalName: '🌡 SoC Thermals',
-    chipThermalOk: 'Nominal',
-    chipThermalWarm: 'Warm',
-    chipThermalHot: 'High temp',
-    chipBattTitle: 'Battery health & power telemetry — click to inspect',
-    chipBattName: '🔋 Battery',
-    chipBattHealth: 'Health',
-    chipBattCharging: 'Charging ⚡',
-    chipNetTitle: 'Link latency & throughput — click to inspect',
-    chipNetName: '⚡ Ping / Link',
-    pillLoadTitle: 'System Load Average (1m / 5m)',
-    pillSwapTitle: 'Swap file memory usage',
-    pillDockerTitle: 'Docker development environment status',
-    pillAutostartTitle: 'Automatically launch Latata.Hub at macOS login — click to toggle',
-    dockerOn: 'Active',
-    dockerOff: 'Off',
-    autostartLabel: 'Auto:',
-    autostartOn: 'ON',
-    autostartOff: 'OFF',
-    autostartApproval: 'Approve',
-    autostartApprovalHint: 'Requires approval in System Settings → General → Login Items',
-    homeCleanRamBtn: '🌐 Flush DNS',
-    homeCleanRamTitle: 'Flushes DNS cache (dscacheutil). macOS manages RAM buffers automatically.',
-    homeProcsBtn: '⚡ Processes',
-    homeCleanerBtn: '🔍 Smart Cleaner',
-    supportHeader: 'Enjoying Latata.Hub? Support the creator!',
-    supportPaypalBtn: 'PayPal.Me',
-    supportPaypalTitle: 'Support the project via PayPal.Me (paypal.me/wojtaczu)',
-    supportLinkedinTitle: 'Author profile on LinkedIn (Wojciech Łatacz)',
-
-    portsTitle: 'Localhost & Dev Ports',
-    portsHeaderLabel: (n) => `Listening TCP Ports (${n})`,
-    portsCols: 'Address • RAM • Kill',
-    portsEmpty: 'No active listening TCP ports',
-    portsFilterPlaceholder: '🔍 Filter process, PID or port...',
-    openPortBrowserTitle: (port) => `Open http://localhost:${port} in browser`,
-    noFilterMatches: 'No items match the current filter',
-    killPortTitle: (name, pid, port) => `Release port :${port} — terminate ${name} (PID ${pid})`,
-
-    cpuTitle: 'Processor (CPU) — Top 10',
-    cpuHeaderLabel: 'Top 10 Processes (CPU)',
-    cpuCols: 'RAM • % CPU',
-    cpuCoresTitle: 'Cores (Efficiency E + Performance P)',
-    killProcTitle: (name, pid) => `Terminate ${name} (PID ${pid}) • ⌥ Option-click to force kill (kill -9)`,
-
-    ramTitle: 'RAM Memory — Top 10',
-    ramHeaderLabel: 'Top 10 Processes (RAM Memory)',
-    ramCols: 'Share • Memory',
-    ramPressureNorm: 'Pressure: Low',
-    ramPressureMed: 'Pressure: Medium',
-    ramPressureCrit: 'Pressure: Crit.',
-    ramFree: 'Free',
-    ramCache: 'Cache',
-    ramUsage: 'Usage',
-    ramSwap: 'Swap',
-    ramLegendApp: 'App:',
-    ramLegendSys: 'Sys:',
-    ramLegendComp: 'Comp:',
-    ramCleanStatusDefault: 'DNS cache flush (macOS manages RAM automatically)',
-    ramCleanBtn: '🌐 Flush DNS',
-    ramCleanBtnTitle: 'Flush DNS cache (dscacheutil) and refresh RAM readout',
-    ramCleanRunning: 'Flushing...',
-    ramCleanDone: (free) => `DNS flushed • free RAM: ${free}`,
-    ramCleanError: 'Error flushing DNS cache',
-
-    netTitle: 'Internet Speed',
-    netDownLabel: 'DOWNLOAD',
-    netUpLabel: 'UPLOAD',
-    netLegendDown: 'Download',
-    netLegendUp: 'Upload',
-    speedtestReady: 'Cloudflare Speedtest ready',
-    speedtestBtn: 'Run Speedtest',
-    speedtestRunning: 'Testing...',
-    stModeQuick: '⚡ Quick',
-    stModeQuickTitle: 'Quick test (15 MB sample)',
-    stModeStandard: '⚖️ Standard',
-    stModeStandardTitle: 'Standard test (50 MB sample)',
-    stModeLong: '🔥 15s',
-    stModeLongTitle: 'Sustained 15-second link stability stress test',
-    speedtestMeasuringPing: 'Measuring latency & jitter (Ping)...',
-    speedtestUploading: 'Measuring upload speed (Upload)...',
-    speedtestHistoryTitle: 'Recent tests',
-    speedtestDownloading: (mbps, remSec) =>
-      remSec != null ? `Downloading: ${mbps} Mbps (${remSec}s left)...` : `Downloading sample: ${mbps} Mbps...`,
-    speedtestDoneResult: (mbps, mBps, lat, jit, peak) =>
-      `↓ ${mbps} Mbps (${mBps} MB/s)${peak && Number(peak) > Number(mbps) * 1.05 ? ` • Peak ${peak}` : ''} • Ping ${lat} ms${jit != null ? ` (±${jit} ms)` : ''}`,
-    speedtestError: (err) => `Speedtest error: ${err}`,
-
-    wifiTitle: 'Wi-Fi Signal Strength',
-    wifiQuality: 'Quality',
-    wifiQuality_none: 'No Signal',
-    wifiQuality_excellent: 'Excellent',
-    wifiQuality_very_good: 'Very Good',
-    wifiQuality_good: 'Good',
-    wifiQuality_fair: 'Fair',
-    wifiQuality_poor: 'Poor',
-    wifiInterface: 'Interface',
-    killFailed: 'Failed to terminate process',
-    wifiBand: 'Band',
-    wifiChannel: 'Channel',
-    wifiSignal: 'Signal (RSSI)',
-    wifiNoise: 'Noise',
-    wifiSnr: 'SNR Margin',
-    netRouterLabel: 'Gateway (Router)',
-    netDnsLabel: 'DNS Server',
-    netSessionLabel: 'Session (↓ / ↑)',
-    wifiNone: 'No network',
-
-    gpuTitle: 'GPU & Temperatures',
-    thermalOk: 'Thermals: OK',
-    thermalWarm: 'Thermals: Warm',
-    thermalHot: 'Thermals: Hot',
-    vramUsed: 'VRAM',
-    vramAlloc: 'Allocated',
-    tempCpuAvg: 'CPU Avg',
-    tempCoresPE: 'P/E Cores',
-    tempGpu: 'GPU Graphics',
-    tempSoc: 'SoC Max Die',
-    tempSsd: 'SSD Drive',
-    tempBatt: 'Battery',
-
-    battTitle: 'Battery & Power',
-    battCharging: (w) => `Charging ⚡ (${w}W)`,
-    battAdapter: 'AC Adapter 🔌',
-    battOnBattery: 'On Battery 🔋',
-    battHealth: 'Health',
-    battCycles: 'Cycles',
-    battPowerLoad: 'Power Draw',
-    battPowerIn: 'USB-C Input',
-    battVoltAmp: 'Voltage/Current',
-    battBtHeader: (n) => `Bluetooth Batteries (${n})`,
-    battBtCols: 'Battery Level',
-    battBtEmpty: 'No connected Bluetooth accessories with battery reporting',
-    battCalculating: 'Calculating time...',
-    battToFull: 'to full',
-    battRemaining: 'remaining',
-    battChargingCell: 'Charging battery',
-    battMainsPower: 'AC connected',
-    battDischarging: 'On battery power',
-    btCharging: '⚡ Charging',
-    btHeadset: 'BT Headset (HFP)',
-    btConnected: 'Connected',
-    btLeftShort: 'Left',
-    btRightShort: 'Right',
-    btCaseShort: 'Case',
-    btLeftFull: 'Left (L)',
-    btRightFull: 'Right (R)',
-    btCaseFull: 'Case',
-    hudDiskFallback: 'SSD Drive',
-    diskParentBtn: '↑ Up',
-    diskParentTitle: 'Go up one folder',
-    homeFolderDisplay: '~ (Home folder)',
-    alertDismissTitle: 'Dismiss alert (snoozes this episode)',
-    alertCulpritPrefix: 'Culprit:',
-
-    diskTitle: (name) => `Disk (${name}) & Capacity`,
-    diskOccupied: 'used',
-    diskFreeSuffix: 'GB free',
-    diskOccupiedLabel: 'Used',
-    diskPurgeableBuf: 'APFS buffers',
-    diskTemp: 'SSD Temp.',
-    diskUptime: 'Uptime',
-    diskSysVolume: 'System Volume',
-    diskExtVolume: (m) => `Ext. Drive (${m})`,
-    diskFreeVolume: 'free',
-    diskUsageTitle: 'Largest Folders & Files',
-    diskScopeHome: '🏠 Home (~)',
-    diskScopeApps: '🚀 Applications',
-    diskScopeDownloads: '📥 Downloads',
-    diskScopeDesktop: '🖥 Desktop',
-    diskDirsHeader: (n) => `📁 Largest Folders (${n})`,
-    diskDirsCols: 'Click = explore • Size',
-    diskFilesHeader: (n) => `📄 Largest Files (${n})`,
-    diskFilesCols: 'Location • Size',
-    diskDirsEmpty: 'No subfolders in this location',
-    diskFilesEmpty: 'No large files in this location',
-    diskTccPermissionDenied: '🔒 Access restricted by macOS privacy settings (TCC).',
-    diskTccBtn: '⚙️ Grant Access in System Settings',
-    diskScanning: 'Scanning...',
-    diskScanError: 'Scan error',
-    revealInFinder: 'Reveal in Finder',
-
-    cleanerTitle: '🧹 System Cleanup (Smart Cleaner)',
-    cleanerScanning: 'Scanning...',
-    cleanerToRecover: (bytes) => `Reclaimable: ${bytes}`,
-    cleanerPrompt: 'Select junk categories to clean',
-    cleanerScanBtn: '🔍 Scan',
-    cleanerCleanBtn: '🧹 Clean',
-    cleanerCleanBtnBytes: (b) => `🧹 Clean (${b})`,
-    cleanerScanningProgress: 'Scanning Caches, Logs, Trash and Dev folders...',
-    cleanerScanFinished: (b) => `Scan completed: found ${b} junk`,
-    cleanerScanError: 'Error scanning temporary files',
-    cleanerSelectWarning: 'Select at least one category to clean!',
-    cleanerConfirmBtn: '⚠️ Confirm Deletion',
-    cleanerConfirmBoth: 'Trash and temporary files selected. Click again to confirm deletion.',
-    cleanerConfirmTrash: 'Empty Trash selected! Click again to confirm permanent deletion.',
-    cleanerConfirmTemp: 'Temporary files (/tmp) selected. Click again to confirm.',
-    cleanerTrashConfirm: 'Emptying the Trash permanently deletes all files in ~/.Trash.\n\nAre you sure you want to proceed?',
-    cleanerCleaning: 'Cleaning...',
-    cleanerCleaningProgress: 'Removing selected junk files & flushing DNS...',
-    cleanerSuccess: (freed, items) => `✅ Cleaned ${freed} (${items} items)!`,
-    cleanerSuccessNoBytes: (items) => `✅ Cleaned (${items} items + DNS cache)!`,
-    cleanerError: 'Error cleaning selected categories',
-    cleanerDnsDesc: 'Quick DNS cache flush (dscacheutil)',
-
-    catCachesTitle: 'App Caches',
-    catCachesSub: '~/Library/Caches + App Support (Brave/Chrome/Discord/VS Code/Spotify)',
-    catDevTitle: 'Developer & Package Cache',
-    catDevSub: 'npm, pip, Homebrew, Xcode DerivedData',
-    catLogsTitle: 'Logs & Crash Reports',
-    catLogsSub: '~/Library/Logs & CrashReporter',
-    catTrashTitle: 'User Trash',
-    catTrashSub: (count) => count > 0 ? `~/.Trash (${count} items)` : '~/.Trash (Trash is empty)',
-    catTempTitle: 'Temporary Files & DNS Cache',
-    catTempSub: 'macOS temporary buffers + dscacheutil DNS',
-  }
-};
 
 function t(key, ...args) {
   const dict = I18N[currentLang] || I18N.pl;
@@ -802,14 +33,32 @@ function setLanguage(lang) {
   if ($('lblSetLang')) $('lblSetLang').textContent = t('lblSetLang');
   if ($('lblSetTooltips')) $('lblSetTooltips').textContent = t('lblSetTooltips');
   if ($('lblSetAutostart')) $('lblSetAutostart').textContent = t('lblSetAutostart');
+  if ($('lblSetUiScale')) $('lblSetUiScale').textContent = t('lblSetUiScale');
+  const sc100 = document.querySelector('[data-ui-scale="1"]');
+  if (sc100) sc100.title = t('uiScaleTitle100');
+  const sc115 = document.querySelector('[data-ui-scale="1.15"]');
+  if (sc115) sc115.title = t('uiScaleTitle115');
+  const sc130 = document.querySelector('[data-ui-scale="1.3"]');
+  if (sc130) sc130.title = t('uiScaleTitle130');
   if ($('lblSetThermalProfile')) $('lblSetThermalProfile').textContent = t('lblSetThermalProfile');
   if ($('lblSetBatt80')) $('lblSetBatt80').textContent = t('lblSetBatt80');
   if ($('lblSetTrayMode')) $('lblSetTrayMode').textContent = t('lblSetTrayMode');
   if ($('btnIncidents')) $('btnIncidents').title = t('incidentsBtnTitle');
   if ($('incidentsTitle')) $('incidentsTitle').textContent = t('incidentsTitle');
   if ($('btnClearIncidents')) $('btnClearIncidents').textContent = t('incidentsClear');
+  if ($('btnCopyIncidents')) $('btnCopyIncidents').textContent = t('incidentsCopy');
+  if ($('btnExportIncidents')) $('btnExportIncidents').textContent = t('incidentsExport');
+  if ($('incFilterAll')) $('incFilterAll').textContent = t('incidentsFilterAll');
+  if ($('incFilterCrit')) $('incFilterCrit').textContent = t('incidentsFilterCrit');
+  if ($('incFilterWarn')) $('incFilterWarn').textContent = t('incidentsFilterWarn');
+  if ($('incFilterGood')) $('incFilterGood').textContent = t('incidentsFilterGood');
   if ($('powerDrainHeaderLabel')) $('powerDrainHeaderLabel').textContent = t('powerDrainHeader');
   if ($('powerDrainCols')) $('powerDrainCols').textContent = t('powerDrainCols');
+  if ($('sleepBlockersHeaderLabel')) $('sleepBlockersHeaderLabel').textContent = t('sleepBlockersHeader');
+  if ($('sleepBlockersCols')) $('sleepBlockersCols').textContent = t('sleepBlockersCols');
+  if ($('incidentsDrawer')) $('incidentsDrawer').setAttribute('aria-label', t('incidentsBtnTitle'));
+  if ($('settingsDrawer')) $('settingsDrawer').setAttribute('aria-label', t('settingsBtnTitle'));
+  if ($('procsFilterInput')) $('procsFilterInput').setAttribute('aria-label', t('portsFilterPlaceholder').replace(/^🔍\s*/, ''));
   renderIncidentsLog();
   if ($('settingsShortcutsHint')) $('settingsShortcutsHint').textContent = t('settingsShortcutsHint');
   const qProf = document.querySelector('[data-thermal-profile="quiet"]');
@@ -846,12 +95,33 @@ function setLanguage(lang) {
   if (subCpu) { subCpu.textContent = t('subtabCpu'); subCpu.title = t('subtabCpuTitle'); }
   const subRam = $('subtabRam');
   if (subRam) { subRam.textContent = t('subtabRam'); subRam.title = t('subtabRamTitle'); }
+  const subIo = $('subtabIo');
+  if (subIo) { subIo.textContent = t('subtabIo'); subIo.title = t('subtabIoTitle'); }
   const subPorts = $('subtabPorts');
   if (subPorts) {
     const pCount = $('procsPortsCount')?.textContent || '0';
-    subPorts.innerHTML = `${t('subtabPorts')} (<span id="procsPortsCount">${pCount}</span>)`;
+    subPorts.innerHTML = safeHtml`${t('subtabPorts')} (<span id="procsPortsCount">${pCount}</span>)`;
     subPorts.title = t('subtabPortsTitle');
   }
+  if ($('ioTitle')) $('ioTitle').textContent = t('ioTitle');
+  if ($('ioHeaderLabel')) $('ioHeaderLabel').textContent = t('ioHeaderLabel');
+  if ($('ioCols')) $('ioCols').textContent = t('ioCols');
+  if ($('llmHeaderLabel')) $('llmHeaderLabel').textContent = t('llmHeader');
+  if ($('llmCols')) $('llmCols').textContent = t('llmCols');
+  if ($('lblSkipRunning')) $('lblSkipRunning').textContent = t('cleanerSkipRunning');
+  if ($('lblSetTheme')) $('lblSetTheme').textContent = t('lblSetTheme');
+  const thA = document.querySelector('[data-theme-opt="auto"]'); if (thA) thA.textContent = t('themeAuto');
+  const thD = document.querySelector('[data-theme-opt="dark"]'); if (thD) thD.textContent = t('themeDark');
+  const thL = document.querySelector('[data-theme-opt="light"]'); if (thL) thL.textContent = t('themeLight');
+  if ($('lblSetDensity')) $('lblSetDensity').textContent = t('lblSetDensity');
+  const dnC = document.querySelector('[data-density-opt="compact"]'); if (dnC) dnC.textContent = t('densityCompact');
+  const dnF = document.querySelector('[data-density-opt="comfortable"]'); if (dnF) dnF.textContent = t('densityComfort');
+  if ($('lblSetWindowMode')) $('lblSetWindowMode').textContent = t('lblSetWindowMode');
+  const wmD = document.querySelector('[data-win-mode="desktop"]'); if (wmD) wmD.textContent = t('windowModeDesktop');
+  const wmP = document.querySelector('[data-win-mode="popover"]'); if (wmP) wmP.textContent = t('windowModePopover');
+  if ($('lblSetAutoUpdate')) $('lblSetAutoUpdate').textContent = t('lblSetAutoUpdate');
+  if ($('btnCheckUpdate')) $('btnCheckUpdate').textContent = t('btnCheckUpdate');
+  if ($('btnSettingsDiag')) $('btnSettingsDiag').textContent = t('btnExportDiag');
 
   const hudCpu = document.querySelector('#miniHudSystem .hud-tile[data-jump="top-cpu"]');
   if (hudCpu) hudCpu.title = t('hudCpuJumpTitle');
@@ -872,8 +142,6 @@ function setLanguage(lang) {
   if (stripItems[0]) stripItems[0].title = t('stripDownTitle');
   if (stripItems[1]) stripItems[1].title = t('stripUpTitle');
   if (stripItems[2]) stripItems[2].title = t('stripPingTitle');
-  const stripDisk = $('stripDiskItem');
-  if (stripDisk) stripDisk.title = t('stripDiskTitle');
   const stripPorts = $('stripPortsItem');
   if (stripPorts) stripPorts.title = t('stripPortsTitle');
 
@@ -912,12 +180,14 @@ function setLanguage(lang) {
     const lbl = $('homeCleanRamLabel');
     if (lbl) lbl.textContent = t('homeCleanRamBtn');
   }
-  const btnHomeP = $('btnHomeProcs');
-  if (btnHomeP) btnHomeP.textContent = t('homeProcsBtn');
-  const btnHomeC = $('btnHomeCleaner');
-  if (btnHomeC) btnHomeC.textContent = t('homeCleanerBtn');
+  const btnHomeSpd = $('btnHomeSpeedtest');
+  if (btnHomeSpd) btnHomeSpd.textContent = t('homeSpeedtestBtn');
+  const btnHomeDg = $('btnHomeDiag');
+  if (btnHomeDg) btnHomeDg.textContent = t('homeDiagBtn');
 
-  if ($('homeSupportText')) $('homeSupportText').textContent = t('supportHeader');
+  if ($('homeSupportText')) $('homeSupportText').textContent = t('supportShortText');
+  if ($('homeTopProcsTitle')) $('homeTopProcsTitle').textContent = t('homeTopProcsTitle');
+  if ($('homeTopProcsLink')) $('homeTopProcsLink').textContent = t('homeTopProcsLink');
   if ($('supportPaypalLabel')) $('supportPaypalLabel').textContent = t('supportPaypalBtn');
   if ($('btnSupportPaypal')) $('btnSupportPaypal').title = t('supportPaypalTitle');
   if ($('btnSupportLinkedin')) $('btnSupportLinkedin').title = t('supportLinkedinTitle');
@@ -1087,6 +357,7 @@ function applyWindowModeUI(desktopWidgetMode, compactMode) {
   if (typeof desktopWidgetMode === 'boolean') {
     const isAlwaysOnTop = !desktopWidgetMode;
     $('btnPin').classList.toggle('active', isAlwaysOnTop);
+    $('btnPin').setAttribute('aria-pressed', isAlwaysOnTop ? 'true' : 'false');
     $('layerLabel').textContent = isAlwaysOnTop ? t('pinned') : t('pin');
   }
   if (typeof compactMode === 'boolean') {
@@ -1094,6 +365,7 @@ function applyWindowModeUI(desktopWidgetMode, compactMode) {
     lastAppliedCompactMode = compactMode;
     $('appShell').classList.toggle('compact-mode', compactMode);
     $('btnCompact').classList.toggle('active', !compactMode);
+    $('btnCompact').setAttribute('aria-pressed', !compactMode ? 'true' : 'false');
     $('compactLabel').textContent = compactMode ? t('expand') : t('collapse');
     if (changed) {
       updateVisibleCards();
@@ -1102,7 +374,7 @@ function applyWindowModeUI(desktopWidgetMode, compactMode) {
 }
 
 const VALID_TABS = new Set(['dashboard', 'procs', 'disk', 'cleaner', 'network', 'sensors']);
-const VALID_PROCS_SUBS = new Set(['top-cpu', 'top-ram', 'dev']);
+const VALID_PROCS_SUBS = new Set(['top-cpu', 'top-ram', 'top-io', 'dev']);
 let currentFilter = (() => {
   const saved = localStorage.getItem('latata_active_tab');
   return saved && VALID_TABS.has(saved) ? saved : 'dashboard';
@@ -1142,71 +414,180 @@ function updateDailyPeakTemp(val) {
   return peak;
 }
 
+const INCIDENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const INCIDENT_MAX_ITEMS = 200;
+let activeIncidentFilter = 'all';
+
+function dateKeyFromTs(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatDayLabel(dateKey) {
+  const today = getTodayDateKey();
+  if (dateKey === today) return t('incidentsToday');
+  const y = new Date();
+  y.setDate(y.getDate() - 1);
+  const yesterday = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  if (dateKey === yesterday) return t('incidentsYesterday');
+  return dateKey;
+}
+
 function loadIncidentLog() {
   try {
     const raw = localStorage.getItem(INCIDENT_LOG_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    return Array.isArray(list) ? list.filter((it) => (Number(it?.ts) || 0) >= cutoff).slice(0, 20) : [];
+    const cutoff = Date.now() - INCIDENT_MAX_AGE_MS;
+    return Array.isArray(list)
+      ? list
+          .filter((it) => (Number(it?.ts) || 0) >= cutoff)
+          .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
+          .slice(0, INCIDENT_MAX_ITEMS)
+      : [];
   } catch (_) {
     return [];
   }
 }
 
-function saveIncidentEntry(alert) {
+function persistIncidentList(list) {
+  try {
+    localStorage.setItem(INCIDENT_LOG_KEY, JSON.stringify(list.slice(0, INCIDENT_MAX_ITEMS)));
+  } catch (_) {}
+}
+
+function formatFullClockTime(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function saveIncidentEntry(alert, skipRender = false) {
   if (!alert || !alert.id || !alert.title) return;
-  const dedupKey = `${alert.id}:${alert.status}:${alert.startedAt || alert.timestamp || ''}`;
+  const ts = Number(alert.timestamp ?? alert.ts) || Date.now();
+  const dedupKey = `${alert.id}:${alert.status || 'info'}:${alert.startedAt || ts}`;
   if (recordedIncidentKeys.has(dedupKey)) return;
   recordedIncidentKeys.add(dedupKey);
-  if (recordedIncidentKeys.size > 100) {
+  if (recordedIncidentKeys.size > 500) {
     const first = recordedIncidentKeys.values().next().value;
     if (first !== undefined) recordedIncidentKeys.delete(first);
   }
-  const nowD = new Date(alert.timestamp || Date.now());
-  const time = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
+  const time = formatFullClockTime(ts);
+  const culpritName = typeof alert.culprit === 'string' ? alert.culprit : (alert.culprit?.name || '');
+  const culpritTab = alert.culpritTab || alert.action?.tab || 'top-cpu';
   const list = loadIncidentLog();
+  // Avoid duplicating identical entry already stored before reload
+  if (list.some((it) => it.dedupKey === dedupKey)) return;
   list.unshift({
     id: alert.id,
+    dedupKey,
     level: alert.level || 'warn',
     status: alert.status || 'info',
     title: alert.title,
     body: alert.body || '',
-    culprit: alert.culprit?.name || '',
+    culprit: culpritName,
+    culpritTab,
     time,
-    ts: Number(alert.timestamp) || Date.now(),
+    date: dateKeyFromTs(ts),
+    ts,
   });
-  try {
-    localStorage.setItem(INCIDENT_LOG_KEY, JSON.stringify(list.slice(0, 20)));
-  } catch (_) {}
+  persistIncidentList(list);
+  if (!skipRender) renderIncidentsLog();
+}
+
+function mergeBackendAlertHistory(historyList) {
+  if (!Array.isArray(historyList) || historyList.length === 0) return;
+  for (let i = historyList.length - 1; i >= 0; i--) {
+    saveIncidentEntry(historyList[i], true);
+  }
   renderIncidentsLog();
 }
 
+function buildIncidentExportText(items) {
+  const header = `Latata.Hub — Incident & Alert Log (${getTodayDateKey()})\n${'='.repeat(56)}\n`;
+  if (!items.length) return `${header}(no events)\n`;
+  const lines = items.map((it) => {
+    const dKey = it.date || dateKeyFromTs(it.ts);
+    const lvl = String(it.level || 'warn').toUpperCase();
+    const cul = it.culprit ? ` | Culprit: ${it.culprit}` : '';
+    return `[${dKey} ${it.time || ''}] [${lvl}] ${it.title} — ${it.body}${cul}`;
+  });
+  return `${header}${lines.join('\n')}\n`;
+}
+
 function renderIncidentsLog() {
-  const list = loadIncidentLog();
+  const all = loadIncidentLog();
+  const todayKey = getTodayDateKey();
+  const todayItems = all.filter((it) => (it.date || dateKeyFromTs(it.ts)) === todayKey);
+  const todayCrit = todayItems.filter((it) => it.level === 'crit').length;
+
   const badge = $('incidentsBadge');
   if (badge) {
-    badge.textContent = String(list.length);
-    badge.hidden = list.length === 0;
+    badge.textContent = todayItems.length > 99 ? '99+' : String(todayItems.length);
+    badge.hidden = todayItems.length === 0;
   }
+
+  const summary = $('incidentsSummary');
+  if (summary) {
+    summary.textContent = t('incidentsSummaryFmt', todayItems.length, todayCrit, all.length);
+  }
+
+  const filtered = activeIncidentFilter === 'all'
+    ? all
+    : all.filter((it) => it.level === activeIncidentFilter);
+
   const container = $('incidentsList');
   if (!container) return;
-  if (list.length === 0) {
+  if (filtered.length === 0) {
     container.innerHTML = `<div class="port-empty">${esc(t('incidentsEmpty'))}</div>`;
     return;
   }
-  container.innerHTML = list
-    .map(
-      (it) => `
+
+  let lastDate = '';
+  const chunks = [];
+  for (const it of filtered) {
+    const dKey = it.date || dateKeyFromTs(it.ts);
+    if (dKey !== lastDate) {
+      lastDate = dKey;
+      chunks.push(`<div class="incidents-day-header">${esc(formatDayLabel(dKey))}</div>`);
+    }
+    const culpritHtml = it.culprit && it.culprit !== 'GPU'
+      ? ` · <button type="button" class="inc-culprit-btn" data-inc-culprit="${esc(it.culprit)}" data-inc-tab="${esc(it.culpritTab || 'top-cpu')}">${esc(it.culprit)}</button>`
+      : (it.culprit ? ` · ${esc(it.culprit)}` : '');
+    chunks.push(`
       <div class="incident-row">
         <span class="inc-dot ${esc(it.level)}"></span>
         <div class="inc-meta">
           <span class="inc-title">${esc(it.title)}</span>
-          <span class="inc-sub">${esc(it.body)}${it.culprit ? ` · ${esc(it.culprit)}` : ''}</span>
+          <span class="inc-sub">${esc(it.body)}${culpritHtml}</span>
         </div>
         <span class="inc-time">${esc(it.time || '')}</span>
-      </div>`
-    )
-    .join('');
+      </div>`);
+  }
+  container.innerHTML = chunks.join('');
+}
+
+const UI_SCALE_OPTIONS = [1, 1.15, 1.3];
+let alertUiScale = (() => {
+  const saved = Number(localStorage.getItem('latata_ui_scale'));
+  return UI_SCALE_OPTIONS.includes(saved) ? saved : 1;
+})();
+
+function applyUiScale(scale, syncWindow = false) {
+  const num = Number(scale) || 1;
+  alertUiScale = UI_SCALE_OPTIONS.includes(num) ? num : 1;
+  localStorage.setItem('latata_ui_scale', String(alertUiScale));
+  document.documentElement.style.zoom = String(alertUiScale);
+  document.querySelectorAll('#uiScaleSeg [data-ui-scale]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.uiScale) === alertUiScale);
+  });
+  if (syncWindow && window.tiny?.api) {
+    tiny.api.call('setUiScale', { scale: alertUiScale }).catch(() => {});
+  }
+}
+
+function stepUiScale(delta) {
+  const idx = UI_SCALE_OPTIONS.indexOf(alertUiScale);
+  const nextIdx = Math.max(0, Math.min(UI_SCALE_OPTIONS.length - 1, (idx === -1 ? 0 : idx) + delta));
+  applyUiScale(UI_SCALE_OPTIONS[nextIdx], true);
 }
 
 let alertTrayMode = localStorage.getItem('latata_tray_mode') || 'cpu-ram';
@@ -1220,60 +601,6 @@ let latestDiskUsageData = null;
 let isScanningDiskUsageUI = false;
 let activeDiskScopePath = '';
 
-function fileIconForExt(ext) {
-  switch (String(ext || '').toLowerCase()) {
-    case 'dmg':
-    case 'iso':
-    case 'pkg':
-      return '💿';
-    case 'zip':
-    case 'tar':
-    case 'gz':
-    case 'tgz':
-    case '7z':
-    case 'rar':
-      return '📦';
-    case 'mp4':
-    case 'mov':
-    case 'mkv':
-    case 'avi':
-    case 'webm':
-      return '🎬';
-    case 'mp3':
-    case 'wav':
-    case 'flac':
-    case 'm4a':
-      return '🎵';
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-    case 'heic':
-    case 'icns':
-    case 'svg':
-      return '🖼️';
-    case 'db':
-    case 'sqlite':
-    case 'sqlite3':
-    case 'sql':
-      return '🗄️';
-    case 'js':
-    case 'ts':
-    case 'py':
-    case 'm':
-    case 'c':
-    case 'cpp':
-    case 'rs':
-    case 'go':
-    case 'json':
-    case 'html':
-    case 'css':
-      return '💻';
-    default:
-      return '📄';
-  }
-}
 
 function renderDiskUsage(usage) {
   if (!usage || typeof usage !== 'object') return;
@@ -1310,20 +637,61 @@ function renderDiskUsage(usage) {
   const dirsEl = $('topDirsList');
   const filesEl = $('topFilesList');
 
-  if (usage.permissionDenied) {
+  // Render SVG stacked treemap bar for top 5 directories
+  const treemapWrap = $('diskTreemapWrap');
+  const treemapSvg = $('diskTreemapSvg');
+  const treemapLegend = $('diskTreemapLegend');
+  if (treemapWrap && treemapSvg && treemapLegend) {
+    if (dirs.length === 0) {
+      treemapWrap.hidden = true;
+    } else {
+      const palette = ['#38bdf8', '#a855f7', '#34d399', '#facc15', '#fb7185', '#64748b'];
+      const top5 = dirs.slice(0, 5);
+      const sumTop5 = top5.reduce((s, d) => s + (Number(d.bytes) || 0), 0);
+      const totalB = Math.max(sumTop5, Number(usage.totalScannedBytes) || sumTop5, 1);
+      const restB = Math.max(0, totalB - sumTop5);
+      const segments = [...top5.map((d) => ({ name: d.name, bytes: Number(d.bytes) || 0, path: d.path }))];
+      if (restB > totalB * 0.03) segments.push({ name: t('diskTreemapRest'), bytes: restB, path: '' });
+      const segSum = Math.max(1, segments.reduce((s, d) => s + d.bytes, 0));
+      let x = 0;
+      treemapSvg.innerHTML = segments
+        .map((seg, i) => {
+          const w = Math.max(2, (seg.bytes / segSum) * 320);
+          const color = palette[i % palette.length];
+          const rect = safeHtml`<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="14" fill="${color}" data-drill-dir="${seg.path}"><title>${seg.name} — ${fmtDiskBytes(seg.bytes, 1)}</title></rect>`;
+          x += w;
+          return rect;
+        })
+        .join('');
+      treemapLegend.innerHTML = segments
+        .slice(0, 4)
+        .map((seg, i) => {
+          const pct = Math.round((seg.bytes / segSum) * 100);
+          const shortName = seg.name.length > 10 ? seg.name.slice(0, 9) + '…' : seg.name;
+          return safeHtml`<span class="treemap-leg-item"><i class="treemap-swatch" style="background:${palette[i % palette.length]}"></i>${shortName} ${pct}%</span>`;
+        })
+        .join('');
+      treemapWrap.hidden = false;
+    }
+  }
+
+  if (usage.permissionDenied && dirs.length === 0 && files.length === 0) {
     if (dirsEl) {
+      const lowerScope = String(activeDiskScopePath || '').toLowerCase();
+      const isFilesScope = lowerScope.includes('/downloads') || lowerScope.includes('/desktop');
+      const btnLabel = isFilesScope ? t('diskTccBtn') : t('diskTccBtnFullDisk');
       dirsEl.innerHTML = `
         <div class="port-empty tcc-permission-box" style="padding: 16px 12px; text-align: center;">
           <div style="margin-bottom: 10px; font-size: 11px; line-height: 1.4; color: #fca5a5;">${esc(t('diskTccPermissionDenied'))}</div>
           <button class="tcc-grant-btn" type="button" id="btnOpenTccSettings">
-            ${esc(t('diskTccBtn'))}
+            ${esc(btnLabel)}
           </button>
         </div>`;
       const btn = $('btnOpenTccSettings');
       if (btn) {
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          tiny.api.call('openPrivacySettings').catch(() => {});
+          tiny.api.call('openPrivacySettings', { scope: activeDiskScopePath }).catch(() => {});
         });
       }
     }
@@ -1333,15 +701,25 @@ function renderDiskUsage(usage) {
     return;
   }
 
+  const noticeNotes = [];
+  if (usage.timedOut) {
+    noticeNotes.push(`<div class="disk-timeout-note">${esc(t('diskTimeoutPartial'))}</div>`);
+  }
+  if (usage.truncated) {
+    noticeNotes.push(`<div class="disk-tcc-partial-note">${esc(t('diskTruncatedNote'))}</div>`);
+  }
+  if (usage.permissionDenied) {
+    noticeNotes.push(`<div class="disk-tcc-partial-note">${esc(t('diskTccPartialNote'))}</div>`);
+  }
+  const topNotesHtml = noticeNotes.join('');
+
   if (dirsEl) {
     if (dirs.length === 0) {
-      const partialNote = usage.timedOut ? `<div class="disk-timeout-note">${esc(t('diskTimeoutPartial'))}</div>` : '';
-      dirsEl.innerHTML = `${partialNote}<div class="port-empty">${esc(t('diskDirsEmpty'))}</div>`;
+      dirsEl.innerHTML = `${topNotesHtml}<div class="port-empty">${esc(t('diskDirsEmpty'))}</div>`;
     } else {
-      const partialNote = usage.timedOut ? `<div class="disk-timeout-note">${esc(t('diskTimeoutPartial'))}</div>` : '';
       const maxDirB = Math.max(1024, ...dirs.map((d) => Number(d.bytes) || 0));
       dirsEl.innerHTML =
-        partialNote +
+        topNotesHtml +
         dirs
         .map((d, idx) => {
           const b = Number(d.bytes) || 0;
@@ -1401,22 +779,6 @@ function renderDiskUsage(usage) {
   }
 }
 
-function junkCatIcon(id) {
-  switch (id) {
-    case 'caches':
-      return '🗂️';
-    case 'dev':
-      return '📦';
-    case 'logs':
-      return '📝';
-    case 'trash':
-      return '🗑️';
-    case 'temp':
-      return '🌐';
-    default:
-      return '🧹';
-  }
-}
 
 function renderJunkCleaner(junk) {
   if (!junk || !Array.isArray(junk.categories)) return;
@@ -1475,9 +837,13 @@ function renderJunkCleaner(junk) {
         : '';
       const previewHtml = hasPreview
         ? `<div class="junk-preview-list" ${isExpanded ? '' : 'hidden'}>${previewItems
-            .map(
-              (it) => `<div class="junk-preview-row"><span class="junk-preview-name">${esc(it.name)}</span><span class="junk-preview-size">${esc(fmtDiskBytes(it.bytes, 1))}</span></div>`
-            )
+            .map((it) => {
+              const runTag = it.running ? `<span class="junk-running-badge">${esc(t('junkRunningBadge'))}</span>` : '';
+              const revBtn = it.path
+                ? `<button class="reveal-finder-btn junk-reveal-btn" type="button" data-reveal-path="${esc(it.path)}" title="${esc(t('revealInFinder'))}">📂</button>`
+                : '';
+              return `<div class="junk-preview-row"><span class="junk-preview-name" title="${esc(it.path || it.name)}">${esc(it.name)}</span><span class="junk-preview-right">${runTag}<span class="junk-preview-size">${esc(fmtDiskBytes(it.bytes, 1))}</span>${revBtn}</span></div>`;
+            })
             .join('')}</div>`
         : '';
       return `
@@ -1508,31 +874,10 @@ function applyCaffeinateUI(active) {
   if (!btn) return;
   const isOn = Boolean(active);
   btn.classList.toggle('active', isOn);
+  btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
   btn.title = isOn ? t('caffeinateOnTitle') : t('caffeinateOffTitle');
 }
 
-function btKindIcon(kind) {
-  switch (kind) {
-    case 'earbud-left':
-      return '🎧L';
-    case 'earbud-right':
-      return currentLang === 'en' ? '🎧R' : '🎧P';
-    case 'case':
-      return '🔋';
-    case 'headphones':
-      return '🎧';
-    case 'mouse':
-      return '🖱️';
-    case 'keyboard':
-      return '⌨️';
-    case 'gamepad':
-      return '🎮';
-    case 'pencil':
-      return '✏️';
-    default:
-      return '🔋';
-  }
-}
 
 function localizedBtDisplayName(devItem) {
   if (!devItem || typeof devItem !== 'object') return String(devItem || 'Bluetooth');
@@ -1552,14 +897,9 @@ function ringStrokeClassForBattery(pct, charging) {
 
 function shortBtName(devItem) {
   if (devItem && typeof devItem === 'object') {
-    const base = String(devItem.baseName || devItem.name || 'Bluetooth')
-      .replace(/^soundcore\s+/i, '')
-      .replace(/^Apple\s+/i, '')
-      .trim();
-    const shortBase = base.length <= 7 ? base : base.slice(0, 6);
-    if (devItem.part === 'left') return `${t('btLeftShort')} (${shortBase})`;
-    if (devItem.part === 'right') return `${t('btRightShort')} (${shortBase})`;
-    if (devItem.part === 'case') return `${t('btCaseShort')} (${shortBase})`;
+    if (devItem.part === 'left') return t('btLeftShort');
+    if (devItem.part === 'right') return t('btRightShort');
+    if (devItem.part === 'case') return t('btCaseShort');
   }
   const raw = String((devItem && devItem.name) || devItem || 'Bluetooth').trim();
   if (raw.length <= 10) return raw;
@@ -1648,6 +988,7 @@ function hydrateSnapshotIcons(snap) {
   };
   hydrateList(snap.cpu?.topProcesses);
   hydrateList(snap.memory?.topProcesses);
+  hydrateList(snap.disk?.topIoProcesses);
   hydrateList(snap.dev?.ports);
   if (!snap.junk && latestJunkData) snap.junk = latestJunkData;
   if (!snap.diskUsage && latestDiskUsageData) snap.diskUsage = latestDiskUsageData;
@@ -1674,9 +1015,11 @@ function updateVisibleCards() {
 
   const isDashboard = currentFilter === 'dashboard';
 
-  // 1. Tab Bar active states
+  // 1. Tab Bar active states & ARIA
   document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.tab === currentFilter);
+    const isSel = tab.dataset.tab === currentFilter;
+    tab.classList.toggle('active', isSel);
+    tab.setAttribute('aria-selected', isSel ? 'true' : 'false');
   });
 
   // 2. Rings Panel vs Cards Container toggle
@@ -1694,7 +1037,9 @@ function updateVisibleCards() {
   if (procsSubnav) {
     procsSubnav.hidden = (currentFilter !== 'procs');
     document.querySelectorAll('[data-procs-sub]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.procsSub === procsSub);
+      const isSel = btn.dataset.procsSub === procsSub;
+      btn.classList.toggle('active', isSel);
+      btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
     });
   }
   const procsFilterBar = $('procsFilterBar');
@@ -1712,6 +1057,7 @@ function updateVisibleCards() {
     if (currentFilter === 'procs') {
       if (procsSub === 'top-cpu') card.hidden = (id !== 'sec-cpu');
       else if (procsSub === 'top-ram') card.hidden = (id !== 'sec-ram');
+      else if (procsSub === 'top-io') card.hidden = (id !== 'sec-io');
       else if (procsSub === 'dev') card.hidden = (id !== 'sec-ports');
       else card.hidden = true;
     } else if (currentFilter === 'disk') {
@@ -1746,11 +1092,6 @@ function updateVisibleCards() {
   const stripPortsItem = $('stripPortsItem');
   if (stripPortsItem) {
     stripPortsItem.classList.toggle('active', currentFilter === 'procs' && procsSub === 'dev');
-  }
-
-  const stripDiskItem = $('stripDiskItem');
-  if (stripDiskItem) {
-    stripDiskItem.classList.toggle('active', currentFilter === 'disk');
   }
 
   const diskHudBar = $('diskHudBar');
@@ -1815,6 +1156,16 @@ function setActiveTab(target, sub = null) {
   if (container) container.scrollTop = 0;
   const rings = $('ringsPanel');
   if (rings) rings.scrollTop = 0;
+}
+
+function pushTelemetryHistory(snap) {
+  if (!snap) return;
+  netDownHistory.push((snap.network?.rxBytesPerSec || 0) / 1024);
+  if (netDownHistory.length > HISTORY_LEN) netDownHistory.shift();
+  netUpHistory.push((snap.network?.txBytesPerSec || 0) / 1024);
+  if (netUpHistory.length > HISTORY_LEN) netUpHistory.shift();
+  cpuHistory.push(snap.cpu?.totalPercent || 0);
+  if (cpuHistory.length > HISTORY_LEN) cpuHistory.shift();
 }
 
 function renderTelemetry(snap, forceFull = true) {
@@ -1886,7 +1237,7 @@ function renderTelemetry(snap, forceFull = true) {
       slotEl.title = `${fullBtName}: ${p}%${devItem.charging ? ` (${t('btCharging')})` : ''}`;
       setRing(ringEl, p);
       ringEl.setAttribute('class', ringStrokeClassForBattery(p, devItem.charging));
-      iconEl.textContent = btKindIcon(devItem.kind);
+      iconEl.textContent = btKindIcon(devItem.kind, currentLang);
       pctEl.textContent = `${p}%`;
       labelEl.textContent = shortBtName(devItem);
     } else {
@@ -1900,32 +1251,41 @@ function renderTelemetry(snap, forceFull = true) {
     }
   }
 
-  // 1c. Always-Visible Disk Capacity Bar in Top HUD
+  // 1c. Always-Visible Disk Capacity Bar in Top HUD (with <15% warn / <8% crit colors)
   const diskPct = Math.min(100, Math.max(0, Number(disk?.percent) || 0));
+  const diskFreePct = Math.max(0, 100 - diskPct);
+  const diskSevClass = diskFreePct < 8 ? 'crit' : (diskFreePct < 15 ? 'warn' : '');
   if ($('hudDiskName')) {
     const rawDiskName = disk?.name || 'SSD';
     $('hudDiskName').textContent = rawDiskName.length > 10 ? t('hudDiskFallback') : rawDiskName;
   }
   if ($('hudDiskCap')) {
     $('hudDiskCap').textContent = `${t('hudFree')}: ${fmtDiskGB(disk?.free || 0, 1).replace(' GB', '')} / ${fmtDiskGB(disk?.total || 0, 0)} (${diskPct.toFixed(0)}%)`;
+    $('hudDiskCap').classList.toggle('warn', diskSevClass === 'warn');
+    $('hudDiskCap').classList.toggle('crit', diskSevClass === 'crit');
   }
   if ($('hudDiskBarFill')) {
     $('hudDiskBarFill').style.width = `${diskPct.toFixed(1)}%`;
+    $('hudDiskBarFill').classList.toggle('warn', diskSevClass === 'warn');
+    $('hudDiskBarFill').classList.toggle('crit', diskSevClass === 'crit');
   }
 
-  // 2. Mini Strip
+  // 2. Mini Strip (no duplicate Disk entry; shows VPN badge when active)
   const downParts = fmtSpeedParts(network?.rxBytesPerSec || 0);
   const upParts = fmtSpeedParts(network?.txBytesPerSec || 0);
   $('stripDown').textContent = downParts.short;
   $('stripUp').textContent = upParts.short;
   $('stripPing').textContent = network?.pingMs != null ? `${network.pingMs}ms` : '--';
-  if ($('stripBattIcon')) {
-    $('stripBattIcon').textContent = battery?.charging ? '⚡' : (battery?.plugged ? '🔌' : '🔋');
+  const vpnActive = Boolean(network?.vpnActive);
+  if ($('stripVpnBadge')) {
+    $('stripVpnBadge').hidden = !vpnActive;
+    $('stripVpnBadge').title = t('vpnActiveBadge', network?.vpnInterface || '');
   }
-  if ($('stripBatt')) {
-    $('stripBatt').textContent = battery?.percent != null ? `${battery.percent}%` : '--%';
+  if ($('stripVpnSep')) $('stripVpnSep').hidden = !vpnActive;
+  if ($('netVpnBadge')) {
+    $('netVpnBadge').hidden = !vpnActive;
+    $('netVpnBadge').textContent = t('vpnActiveBadge', network?.vpnInterface || '');
   }
-  $('stripDisk').textContent = fmtDiskGB(disk?.free || 0, 0);
   const portsList = Array.isArray(dev?.ports) ? dev.ports : [];
   if ($('stripPorts')) {
     $('stripPorts').textContent = `${portsList.length}`;
@@ -1949,6 +1309,65 @@ function renderTelemetry(snap, forceFull = true) {
   }
   if ($('procsPortsCount')) {
     $('procsPortsCount').textContent = portsList.length;
+  }
+  if ($('portsTruncatedNote')) {
+    const tr = Number(dev?.portsTruncated) || 0;
+    $('portsTruncatedNote').hidden = tr <= 0;
+    if (tr > 0) $('portsTruncatedNote').textContent = t('portsTruncatedNote', tr);
+  }
+  if ($('llmServersBlock') && $('llmServersList') && (fullRender || (currentFilter === 'procs' && procsSub === 'dev'))) {
+    const llms = Array.isArray(dev?.llm) ? dev.llm : [];
+    $('llmServersBlock').hidden = llms.length === 0;
+    if (llms.length > 0) {
+      $('llmServersList').innerHTML = llms
+        .map(
+          (l) => safeHtml`
+          <div class="proc-row">
+            <div class="proc-left">
+              <span class="proc-icon-fallback">🤖</span>
+              <span class="proc-name">${l.name}</span>
+              ${l.port ? rawHtml(`<span class="port-badge dev-port">:${esc(l.port)}</span>`) : ''}
+            </div>
+            <div class="proc-right">
+              <span class="proc-primary ram-val">${fmtBytes(l.memBytes || 0, 1)}</span>
+            </div>
+          </div>`
+        )
+        .join('');
+    }
+  }
+  if ($('topIoList') && (fullRender || (currentFilter === 'procs' && procsSub === 'top-io'))) {
+    const ioList = Array.isArray(disk?.topIoProcesses) ? disk.topIoProcesses : [];
+    const totalIo = ioList.reduce((s, p) => s + (Number(p.diskIoBps) || 0), 0);
+    if ($('ioTotalBadge')) $('ioTotalBadge').textContent = fmtSpeedParts(totalIo).short;
+    const q = procsSearchQuery.trim().toLowerCase();
+    const filteredIo = q
+      ? ioList.filter((p) => String(p.name || '').toLowerCase().includes(q) || String(p.pid || '').includes(q))
+      : ioList;
+    if (filteredIo.length === 0) {
+      $('topIoList').innerHTML = safeHtml`<div class="port-empty">${q ? t('noFilterMatches') : t('ioEmpty')}</div>`;
+    } else {
+      const maxIo = Math.max(1024, ...filteredIo.map((p) => Number(p.diskIoBps) || 0));
+      $('topIoList').innerHTML = filteredIo
+        .map((p) => {
+          const barW = Math.min(100, Math.max(3, ((Number(p.diskIoBps) || 0) / maxIo) * 100));
+          return safeHtml`
+          <div class="proc-row">
+            <div class="proc-bar-bg disk-file-bar" style="width:${barW.toFixed(1)}%"></div>
+            <div class="proc-left">
+              <span class="proc-rank">#${p.rank}</span>
+              ${rawHtml(renderProcIcon(p.icon, p.name, p.iconKey))}
+              <span class="proc-name" title="${p.name} (PID ${p.pid})">${p.name}</span>
+              <span class="proc-pid">${p.pid}</span>
+            </div>
+            <div class="proc-right">
+              <span class="proc-sub">${fmtBytes(p.memBytes, 0)}</span>
+              <span class="proc-primary" style="color:#d8b4fe">${fmtSpeedParts(p.diskIoBps).short}</span>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
   }
   if ($('portsList') && (fullRender || (currentFilter === 'procs' && procsSub === 'dev'))) {
     const q = procsSearchQuery.trim().toLowerCase();
@@ -1998,29 +1417,19 @@ function renderTelemetry(snap, forceFull = true) {
   const jitTxt = network?.jitterMs != null && network.jitterMs > 0 ? ` (±${network.jitterMs} ms)` : '';
   $('netPingLabel').textContent = network?.pingMs != null ? `Ping: ${network.pingMs} ms${jitTxt}` : 'Ping: ...';
 
-  netDownHistory.push((network?.rxBytesPerSec || 0) / 1024);
-  if (netDownHistory.length > HISTORY_LEN) netDownHistory.shift();
-  netUpHistory.push((network?.txBytesPerSec || 0) / 1024);
-  if (netUpHistory.length > HISTORY_LEN) netUpHistory.shift();
-
   if (fullRender || currentFilter === 'network') {
-    drawSparkline(
-      $('canvasNet'),
-      [
-        {
-          data: netDownHistory,
-          stroke: '#22c55e',
-          fill: true,
-          fillTop: 'rgba(34, 197, 94, 0.28)',
-        },
-        {
-          data: netUpHistory,
-          stroke: '#38bdf8',
-          fill: false,
-        },
-      ],
-      64
-    );
+    if (activeNetRangeSec <= 60) {
+      drawSparkline(
+        $('canvasNet'),
+        [
+          { data: netDownHistory, stroke: '#22c55e', fill: true, fillTop: 'rgba(34, 197, 94, 0.28)' },
+          { data: netUpHistory, stroke: '#38bdf8', fill: false },
+        ],
+        64
+      );
+    } else {
+      refreshRangeSparkline('net');
+    }
   }
 
   // 4. Wi-Fi Card
@@ -2071,21 +1480,16 @@ function renderTelemetry(snap, forceFull = true) {
   const lAvg = cpu?.loadAvg || [0, 0, 0];
   $('cpuLoadBadge').textContent = `${Number(lAvg[0] || 0).toFixed(2)} / ${Number(lAvg[1] || 0).toFixed(2)}`;
 
-  cpuHistory.push(cpu?.totalPercent || 0);
-  if (cpuHistory.length > HISTORY_LEN) cpuHistory.shift();
   if (fullRender || (currentFilter === 'procs' && procsSub === 'top-cpu')) {
-    drawSparkline(
-      $('canvasCpu'),
-      [
-        {
-          data: cpuHistory,
-          stroke: '#60a5fa',
-          fill: true,
-          fillTop: 'rgba(96, 165, 250, 0.3)',
-        },
-      ],
-      100
-    );
+    if (activeCpuRangeSec <= 60) {
+      drawSparkline(
+        $('canvasCpu'),
+        [{ data: cpuHistory, stroke: '#60a5fa', fill: true, fillTop: 'rgba(96, 165, 250, 0.3)' }],
+        100
+      );
+    } else {
+      refreshRangeSparkline('cpu');
+    }
 
     if (Array.isArray(cpu?.cores)) {
       $('coresGrid').innerHTML = cpu.cores
@@ -2128,6 +1532,7 @@ function renderTelemetry(snap, forceFull = true) {
                 <span class="proc-pid">${esc(p.pid)}</span>
               </div>
               <div class="proc-right">
+                ${Number(p.diskIoBps) >= 1024 * 1024 ? `<span class="proc-io-tag">${esc(fmtSpeedParts(p.diskIoBps).short)} I/O</span>` : ''}
                 <span class="proc-sub">${esc(fmtBytes(p.memBytes, 0))}</span>
                 <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
                 <button class="proc-kill-btn${isCriticalProcess(p.name) ? ' is-system' : ''}" type="button" data-kill-pid="${esc(p.pid)}" data-kill-name="${esc(p.name)}" data-kill-mem="${esc(p.memBytes || 0)}" title="${esc(isCriticalProcess(p.name) ? t('killSystemWarn', p.name, p.pid) : t('killProcTitle', p.name, p.pid))}">✕</button>
@@ -2327,7 +1732,7 @@ function renderTelemetry(snap, forceFull = true) {
           <div class="proc-row">
             <div class="proc-bar-bg ram-bar" style="width: ${pct}%"></div>
             <div class="proc-left">
-              <span class="proc-icon-fallback">${btKindIcon(d.kind)}</span>
+              <span class="proc-icon-fallback">${btKindIcon(d.kind, currentLang)}</span>
               <span class="proc-name" title="${esc(fullBtName)}">${esc(fullBtName)}</span>
             </div>
             <div class="proc-right">
@@ -2343,7 +1748,10 @@ function renderTelemetry(snap, forceFull = true) {
   // 9. Disk SSD/HDD & System Junk Cleaner Card
   $('diskName').textContent = disk?.name || 'Macintosh HD';
   $('diskPctBadge').textContent = `${(disk?.percent || 0).toFixed(1)}% ${t('diskOccupied')}`;
+  $('diskPctBadge').className = `card-pill ${diskSevClass || ''}`.trim();
   $('diskFreeMain').innerHTML = `${esc(fmtDiskGB(disk?.free || 0, 1).replace(' GB', ''))} <small>${t('diskFreeSuffix')}</small>`;
+  $('diskFreeMain').classList.toggle('warn', diskSevClass === 'warn');
+  $('diskFreeMain').classList.toggle('crit', diskSevClass === 'crit');
   const purgeableBytes = Number(disk?.purgeable) || 0;
   const purgeableTxt = purgeableBytes > 100 * 1000 * 1000 ? ` • ${t('diskPurgeableBuf')}: ${fmtDiskGB(purgeableBytes, 1)}` : '';
   $('diskSubLine').textContent = `${t('diskOccupiedLabel')}: ${fmtDiskGB(disk?.used || 0, 1)} ${t('hudFrom')} ${fmtDiskGB(disk?.total || 0, 1)}${purgeableTxt}`;
@@ -2393,6 +1801,8 @@ function renderTelemetry(snap, forceFull = true) {
     const ssid = snap.wifi?.ssid;
     if (ssid) {
       $('homeWifiSsid').textContent = ssid.length <= 14 ? ssid : ssid.slice(0, 13) + '…';
+    } else if (snap.wifi?.rssi) {
+      $('homeWifiSsid').textContent = `${snap.network?.interface || 'en0'} (Wi-Fi)`;
     } else if (snap.network?.interface) {
       $('homeWifiSsid').textContent = `${snap.network.interface} (LAN)`;
     } else {
@@ -2412,15 +1822,18 @@ function renderTelemetry(snap, forceFull = true) {
   }
 
   if ($('homeChipBatt')) {
-    $('homeChipBatt').textContent = snap.battery ? `${snap.battery.percent}%` : '--%';
+    const h = snap.battery?.healthPercent ?? 100;
+    const battChipEl = $('homeChipBatt');
+    battChipEl.textContent = snap.battery ? `${h}%` : '--%';
+    battChipEl.classList.toggle('crit', h < 70);
+    battChipEl.classList.toggle('warn', h >= 70 && h < 80);
   }
   if ($('homeChipBattSub')) {
     if (snap.battery?.charging) {
       $('homeChipBattSub').textContent = t('chipBattCharging');
     } else {
-      const h = snap.battery?.healthPercent ?? 100;
       const cyc = snap.battery?.cycleCount ?? 0;
-      $('homeChipBattSub').textContent = `${t('chipBattHealth')} ${h}% (${cyc}c)`;
+      $('homeChipBattSub').textContent = t('chipBattCycles', cyc);
     }
   }
 
@@ -2428,21 +1841,86 @@ function renderTelemetry(snap, forceFull = true) {
     $('homeChipPing').textContent = snap.network?.pingMs != null ? `${snap.network.pingMs} ms` : '-- ms';
   }
   if ($('homeChipNetSub')) {
-    const rxSpd = fmtSpeedParts(snap.network?.rxBytesPerSec || 0);
-    $('homeChipNetSub').textContent = `↓ ${rxSpd.short}`;
+    const jit = snap.network?.jitterMs;
+    const txRate = snap.wifi?.txRate ? Math.round(snap.wifi.txRate) : 0;
+    $('homeChipNetSub').textContent = jit != null && jit > 0 ? `±${jit} ms${txRate ? ` · ${txRate}M` : ''}` : (txRate ? `Tx ${txRate} Mbps` : '—');
   }
 
   if ($('homeLoadAvg')) {
     const loads = snap.cpu?.loadAvg || [];
+    const cores = Math.max(1, Number(snap.cpu?.coreCount) || 8);
+    const loadEl = $('homeLoadAvg');
     if (loads.length >= 2) {
-      $('homeLoadAvg').textContent = `${loads[0].toFixed(1)} / ${loads[1].toFixed(1)}`;
+      loadEl.textContent = `${loads[0].toFixed(1)} / ${loads[1].toFixed(1)}`;
+      loadEl.classList.toggle('crit', loads[0] >= cores * 1.5);
+      loadEl.classList.toggle('warn', loads[0] >= cores && loads[0] < cores * 1.5);
     } else {
-      $('homeLoadAvg').textContent = `${(snap.cpu?.totalPercent || 0).toFixed(1)}%`;
+      loadEl.textContent = `${(snap.cpu?.totalPercent || 0).toFixed(1)}%`;
+      loadEl.classList.remove('warn', 'crit');
     }
   }
   if ($('homeSwapVal')) {
     const swapU = snap.memory?.swapUsed || 0;
-    $('homeSwapVal').textContent = swapU > 0 ? fmtBytes(swapU, 0) : '0 MB';
+    const swapEl = $('homeSwapVal');
+    swapEl.textContent = swapU > 0 ? fmtBytes(swapU, 0) : '0 MB';
+    swapEl.classList.toggle('crit', swapU >= 4 * 1024 ** 3);
+    swapEl.classList.toggle('warn', swapU >= 2 * 1024 ** 3 && swapU < 4 * 1024 ** 3);
+  }
+  const sbList = Array.isArray(snap.sleepBlockers) ? snap.sleepBlockers : [];
+  if ($('sleepBlockerBadge')) {
+    $('sleepBlockerBadge').hidden = sbList.length === 0;
+    $('sleepBlockerBadge').textContent = String(sbList.length);
+  }
+  if ($('sleepBlockersBlock') && $('sleepBlockersList') && (fullRender || currentFilter === 'sensors')) {
+    $('sleepBlockersBlock').hidden = sbList.length === 0;
+    if (sbList.length > 0) {
+      $('sleepBlockersList').innerHTML = sbList
+        .map(
+          (b) => safeHtml`
+          <div class="proc-row">
+            <div class="proc-left">
+              <span class="proc-icon-fallback">🌙</span>
+              <span class="proc-name">${b.name || 'proc'}</span>
+              <span class="sleep-blocker-reason" title="${b.reason || ''}">${b.reason || ''}</span>
+            </div>
+            <div class="proc-right">
+              <span class="proc-sub">${b.duration || ''}</span>
+            </div>
+          </div>`
+        )
+        .join('');
+    }
+  }
+  // Contextual Smart Insight on Home (shown only when an actionable signal exists)
+  const insightBtn = $('homeInsightBar');
+  if (insightBtn && (fullRender || currentFilter === 'dashboard')) {
+    const llmsNow = Array.isArray(dev?.llm) ? dev.llm : [];
+    const junkTotal = Number(latestJunkData?.totalBytes) || 0;
+    const battHealth = snap.battery?.healthPercent ?? 100;
+    let insight = null;
+    if (diskFreePct < 15) {
+      insight = { level: diskFreePct < 8 ? 'crit' : 'warn', text: t('insightDiskLow', Math.round(diskFreePct)), tab: 'disk' };
+    } else if (battHealth < 80) {
+      insight = { level: battHealth < 70 ? 'crit' : 'warn', text: t('insightBatteryHealth', battHealth), tab: 'power' };
+    } else if (llmsNow.length > 0) {
+      insight = { level: 'info', text: t('insightLlmRunning', llmsNow[0].name, fmtBytes(llmsNow[0].memBytes || 0, 1)), tab: 'dev' };
+    } else if (junkTotal >= 500 * 1000 * 1000) {
+      insight = { level: 'info', text: t('insightJunkReady', fmtDiskBytes(junkTotal, 1)), tab: 'cleaner' };
+    } else if (sbList.length > 0) {
+      insight = { level: 'info', text: t('insightSleepBlocker', sbList.length, sbList[0].name || 'app'), tab: 'power' };
+    }
+    if (insight) {
+      insightBtn.hidden = false;
+      insightBtn.className = `home-insight-bar level-${insight.level}`;
+      insightBtn.textContent = insight.text;
+      insightBtn.dataset.insightTab = insight.tab;
+    } else {
+      insightBtn.hidden = true;
+    }
+  }
+  if (snap.updateAvailable?.version && $('updateStatusText')) {
+    $('updateStatusText').textContent = t('updateAvailable', snap.updateAvailable.version);
+    $('updateStatusText').dataset.releaseUrl = snap.updateAvailable.url || '';
   }
   if ($('homeDockerVal')) {
     const dkRunning = Boolean(snap.dev?.docker?.running);
@@ -2450,6 +1928,31 @@ function renderTelemetry(snap, forceFull = true) {
     const dkDot = $('homeDockerDot');
     if (dkDot) {
       dkDot.className = dkRunning ? 'sys-dot dot-green' : 'sys-dot';
+    }
+  }
+  if ($('homeTopProcsList') && (fullRender || currentFilter === 'dashboard')) {
+    const topHomeCpu = Array.isArray(cpu?.topProcesses) ? cpu.topProcesses.slice(0, 3) : [];
+    if (topHomeCpu.length === 0) {
+      $('homeTopProcsList').innerHTML = `<div class="port-empty">—</div>`;
+    } else {
+      const maxHC = Math.max(15, ...topHomeCpu.map((p) => Number(p.cpuPercent) || 0));
+      $('homeTopProcsList').innerHTML = topHomeCpu
+        .map((p) => {
+          const barW = Math.min(100, Math.max(4, ((Number(p.cpuPercent) || 0) / maxHC) * 100));
+          return `
+          <div class="proc-row">
+            <div class="proc-bar-bg cpu-bar" style="width: ${barW.toFixed(1)}%"></div>
+            <div class="proc-left">
+              ${renderProcIcon(p.icon, p.name, p.iconKey)}
+              <span class="proc-name" title="${esc(p.name)} (PID ${esc(p.pid)})">${esc(p.name)}</span>
+            </div>
+            <div class="proc-right">
+              <span class="proc-sub">${esc(fmtBytes(p.memBytes, 0))}</span>
+              <span class="proc-primary cpu-val">${esc(Number(p.cpuPercent || 0).toFixed(1))}%</span>
+            </div>
+          </div>`;
+        })
+        .join('');
     }
   }
   if (typeof snap.autostart === 'boolean') {
@@ -2549,6 +2052,13 @@ if ($('btnCaffeinate')) {
 // System Junk Cleaner (CCleaner / Mac Sai style): Scan, Preview & Clean handlers
 if ($('junkCategoriesList')) {
   $('junkCategoriesList').addEventListener('click', (ev) => {
+    const revealBtn = ev.target.closest('[data-reveal-path]');
+    if (revealBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      tiny.api.call('revealInFinder', { path: revealBtn.dataset.revealPath }).catch(() => {});
+      return;
+    }
     const expandBtn = ev.target.closest('[data-expand-junk]');
     if (!expandBtn) return;
     ev.preventDefault();
@@ -2664,7 +2174,7 @@ if ($('btnCleanJunk')) {
     if (track) track.hidden = false;
     if (fill) fill.style.width = '60%';
     try {
-      const res = await tiny.api.call('cleanSystemJunk', { categories });
+      const res = await tiny.api.call('cleanSystemJunk', { categories, skipRunning: skipRunningClean });
       if (!res?.ok) {
         throw new Error(res?.error || 'CLEAN_FAILED');
       }
@@ -2674,10 +2184,11 @@ if ($('btnCleanJunk')) {
       if (status) {
         const freed = Number(res?.freedBytes) || 0;
         const items = Number(res?.removedItems) || 0;
-        status.textContent =
-          freed > 0
-            ? t('cleanerSuccess', fmtDiskBytes(freed, 1), items)
-            : t('cleanerSuccessNoBytes', items);
+        const skipped = Number(res?.skippedRunning) || 0;
+        const baseMsg = freed > 0
+          ? t('cleanerSuccess', fmtDiskBytes(freed, 1), items)
+          : t('cleanerSuccessNoBytes', items);
+        status.textContent = baseMsg + t('cleanerSkippedNote', skipped);
       }
     } catch (_) {
       if (status) status.textContent = t('cleanerError');
@@ -2952,10 +2463,11 @@ function renderSpeedtestDone(statusEl, res) {
   if (!statusEl || !res) return;
   const peakVal = res.peak || res.mbps;
   const jitStr = res.jit != null ? `±${esc(res.jit)} ms` : '—';
+  const partialTag = res.partial ? ` <span class="st-delta down">${esc(t('speedtestPartialBadge'))}</span>` : '';
   const upHtml = res.upMbps != null ? `<span class="st-hist-up">↑ <b>${esc(res.upMbps)} Mbps</b></span>` : `<span class="st-res-peak">Peak: <b>${esc(peakVal)} Mbps</b></span>`;
   statusEl.innerHTML = `
     <div class="st-res-row">
-      <span><span class="st-res-speed">↓ ${esc(res.mbps)} Mbps</span> <span class="st-res-mb">(${esc(res.mBps)} MB/s)</span></span>
+      <span><span class="st-res-speed">↓ ${esc(res.mbps)} Mbps</span> <span class="st-res-mb">(${esc(res.mBps)} MB/s)</span>${partialTag}</span>
       ${upHtml}
     </div>
     <div class="st-res-row st-res-sub">
@@ -3014,7 +2526,7 @@ function handleSpeedtestProgress(info) {
       const timeStr = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
       const ssid = latestTelemetrySnap?.wifi?.ssid || '';
       const band = latestTelemetrySnap?.wifi?.band || '';
-      lastSpeedtestResult = { mbps, mBps, upMbps, lat, jit, peak, time: timeStr, ssid, band };
+      lastSpeedtestResult = { mbps, mBps, upMbps, lat, jit, peak, time: timeStr, ssid, band, partial: Boolean(info.partial) };
       saveSpeedtestHistoryEntry(lastSpeedtestResult);
       renderSpeedtestHistory();
       statusEl.dataset.hasResult = '1';
@@ -3075,17 +2587,6 @@ function updateTooltipsToggleUI() {
     btn.title = tooltipsEnabled ? t('tooltipsOnTitle') : t('tooltipsOffTitle');
     btn.setAttribute('aria-pressed', tooltipsEnabled ? 'true' : 'false');
   }
-
-  const homeBtn = $('btnHomeToggleTooltips');
-  const homeStatus = $('homeTooltipsStatus');
-  if (homeStatus) {
-    homeStatus.textContent = tooltipsEnabled ? 'ON' : 'OFF';
-  }
-  if (homeBtn) {
-    homeBtn.classList.toggle('active', tooltipsEnabled);
-    homeBtn.classList.toggle('off', !tooltipsEnabled);
-    homeBtn.title = tooltipsEnabled ? t('tooltipsOnTitle') : t('tooltipsOffTitle');
-  }
 }
 
 function setTooltipsEnabled(enabled) {
@@ -3095,18 +2596,6 @@ function setTooltipsEnabled(enabled) {
   if (!tooltipsEnabled) {
     hideTooltip();
   }
-  if ($('procsFilterInput')) {
-    $('procsFilterInput').placeholder = t('portsFilterPlaceholder');
-  }
-  if ($('btnDismissAlert')) {
-    $('btnDismissAlert').title = t('alertDismissTitle');
-  }
-  if ($('btnDiskParent')) {
-    $('btnDiskParent').textContent = t('diskParentBtn');
-    $('btnDiskParent').title = t('diskParentTitle');
-  }
-  renderSpeedtestHistory();
-
   if (window.tiny?.api) {
     tiny.api.call('setTooltipsState', { enabled: tooltipsEnabled }).catch(() => {});
   }
@@ -3117,6 +2606,57 @@ function setTooltipsEnabled(enabled) {
 // =========================================================================
 let alertThermalProfile = localStorage.getItem('latata_thermal_profile') || 'standard';
 let alertBatt80Enabled = localStorage.getItem('latata_alert_batt80') !== 'false';
+let uiTheme = localStorage.getItem('latata_theme') || 'dark';
+let uiDensity = localStorage.getItem('latata_density') || 'compact';
+let widgetDisplayMode = localStorage.getItem('latata_window_mode') || 'desktop';
+let autoUpdateEnabled = localStorage.getItem('latata_auto_update') === 'true';
+let skipRunningClean = localStorage.getItem('latata_skip_running') !== 'false';
+let activeCpuRangeSec = 60;
+let activeNetRangeSec = 60;
+let lastRangeFetchAt = { cpu: 0, net: 0 };
+
+async function refreshRangeSparkline(kind, force = false) {
+  const rangeSec = kind === 'cpu' ? activeCpuRangeSec : activeNetRangeSec;
+  if (rangeSec <= 60 || !window.tiny?.api) return;
+  const now = Date.now();
+  if (!force && now - (lastRangeFetchAt[kind] || 0) < 10_000) return;
+  lastRangeFetchAt[kind] = now;
+  try {
+    const res = await tiny.api.call('getTelemetryHistory', { rangeSec });
+    const samples = Array.isArray(res?.samples) ? res.samples : [];
+    if (samples.length < 2) return;
+    if (kind === 'cpu') {
+      drawSparkline($('canvasCpu'), [{ data: samples.map((s) => s.cpu), stroke: '#60a5fa', fill: true, fillTop: 'rgba(96, 165, 250, 0.3)' }], 100);
+    } else {
+      drawSparkline($('canvasNet'), [
+        { data: samples.map((s) => s.downKbps), stroke: '#22c55e', fill: true, fillTop: 'rgba(34, 197, 94, 0.28)' },
+        { data: samples.map((s) => s.upKbps), stroke: '#38bdf8', fill: false },
+      ], 64);
+    }
+  } catch (_) {}
+}
+
+function applyUiPreferencesDOM() {
+  document.documentElement.setAttribute('data-theme', uiTheme);
+  if ($('appShell')) $('appShell').setAttribute('data-density', uiDensity);
+  if ($('chkAutoUpdate')) $('chkAutoUpdate').checked = autoUpdateEnabled;
+  if ($('chkSkipRunning')) $('chkSkipRunning').checked = skipRunningClean;
+  document.querySelectorAll('#themeSeg [data-theme-opt]').forEach((b) => b.classList.toggle('active', b.dataset.themeOpt === uiTheme));
+  document.querySelectorAll('#densitySeg [data-density-opt]').forEach((b) => b.classList.toggle('active', b.dataset.densityOpt === uiDensity));
+  document.querySelectorAll('#windowModeSeg [data-win-mode]').forEach((b) => b.classList.toggle('active', b.dataset.winMode === widgetDisplayMode));
+}
+
+function pushUiPreferencesToBackend() {
+  if (window.tiny?.api) {
+    tiny.api.call('setUiPreferences', {
+      theme: uiTheme,
+      density: uiDensity,
+      widgetMode: widgetDisplayMode,
+      autoUpdate: autoUpdateEnabled,
+      skipRunning: skipRunningClean,
+    }).catch(() => {});
+  }
+}
 
 function applySettingsPreferencesUI() {
   document.querySelectorAll('#thermalProfileSeg [data-thermal-profile]').forEach((btn) => {
@@ -3125,9 +2665,13 @@ function applySettingsPreferencesUI() {
   document.querySelectorAll('#trayModeSeg [data-tray-mode]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.trayMode === alertTrayMode);
   });
+  document.querySelectorAll('#uiScaleSeg [data-ui-scale]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.uiScale) === alertUiScale);
+  });
   if ($('chkAlertBatt80')) {
     $('chkAlertBatt80').checked = alertBatt80Enabled;
   }
+  applyUiPreferencesDOM();
 }
 
 function pushAlertConfigToBackend() {
@@ -3142,14 +2686,40 @@ function pushAlertConfigToBackend() {
   }
 }
 
+function trapFocusInDrawer(drawer, ev) {
+  if (!drawer || drawer.hidden || ev.key !== 'Tab') return false;
+  const focusables = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href], [tabindex="0"]')].filter((el) => el.offsetParent !== null);
+  if (focusables.length === 0) return false;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (ev.shiftKey && document.activeElement === first) {
+    ev.preventDefault();
+    last.focus();
+    return true;
+  }
+  if (!ev.shiftKey && document.activeElement === last) {
+    ev.preventDefault();
+    first.focus();
+    return true;
+  }
+  return false;
+}
+
 function toggleSettingsDrawer(forceOpen) {
   const drawer = $('settingsDrawer');
   const btn = $('btnSettings');
   if (!drawer) return;
   const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.hidden;
   drawer.hidden = !nextOpen;
-  if (btn) btn.classList.toggle('active', nextOpen);
-  if (nextOpen) toggleIncidentsDrawer(false);
+  if (btn) {
+    btn.classList.toggle('active', nextOpen);
+    btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    if (!nextOpen) btn.focus();
+  }
+  if (nextOpen) {
+    toggleIncidentsDrawer(false);
+    drawer.querySelector('button, input')?.focus();
+  }
 }
 
 function toggleIncidentsDrawer(forceOpen) {
@@ -3158,16 +2728,138 @@ function toggleIncidentsDrawer(forceOpen) {
   if (!drawer) return;
   const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.hidden;
   drawer.hidden = !nextOpen;
-  if (btn) btn.classList.toggle('active', nextOpen);
+  if (btn) {
+    btn.classList.toggle('active', nextOpen);
+    btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    if (!nextOpen) btn.focus();
+  }
   if (nextOpen) {
     renderIncidentsLog();
     const sd = $('settingsDrawer');
     if (sd && !sd.hidden) {
       sd.hidden = true;
       $('btnSettings')?.classList.remove('active');
+      $('btnSettings')?.setAttribute('aria-expanded', 'false');
     }
+    drawer.querySelector('button')?.focus();
   }
 }
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Tab') {
+    if (!trapFocusInDrawer($('settingsDrawer'), ev)) {
+      trapFocusInDrawer($('incidentsDrawer'), ev);
+    }
+  }
+});
+
+// Wire new controls: Theme, Density, Popover, Update Check, Diag, Insight, Range pills, Home Speedtest
+$('themeSeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-theme-opt]');
+  if (!pill) return;
+  uiTheme = pill.dataset.themeOpt || 'dark';
+  localStorage.setItem('latata_theme', uiTheme);
+  applyUiPreferencesDOM();
+  pushUiPreferencesToBackend();
+});
+$('densitySeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-density-opt]');
+  if (!pill) return;
+  uiDensity = pill.dataset.densityOpt || 'compact';
+  localStorage.setItem('latata_density', uiDensity);
+  applyUiPreferencesDOM();
+  pushUiPreferencesToBackend();
+});
+$('windowModeSeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-win-mode]');
+  if (!pill) return;
+  widgetDisplayMode = pill.dataset.winMode || 'desktop';
+  localStorage.setItem('latata_window_mode', widgetDisplayMode);
+  applyUiPreferencesDOM();
+  pushUiPreferencesToBackend();
+});
+$('chkAutoUpdate')?.addEventListener('change', (ev) => {
+  autoUpdateEnabled = Boolean(ev.target.checked);
+  localStorage.setItem('latata_auto_update', autoUpdateEnabled ? 'true' : 'false');
+  pushUiPreferencesToBackend();
+});
+$('chkSkipRunning')?.addEventListener('change', (ev) => {
+  skipRunningClean = Boolean(ev.target.checked);
+  localStorage.setItem('latata_skip_running', skipRunningClean ? 'true' : 'false');
+  pushUiPreferencesToBackend();
+});
+$('btnCheckUpdate')?.addEventListener('click', async () => {
+  const statusEl = $('updateStatusText');
+  if (statusEl) statusEl.textContent = t('updateChecking');
+  const res = await tiny.api.call('checkForUpdates', { currentVersion: '1.7.0' }).catch(() => null);
+  if (!statusEl) return;
+  if (!res?.ok) statusEl.textContent = t('updateError');
+  else if (res.hasUpdate) {
+    statusEl.textContent = t('updateAvailable', res.latestVersion);
+    statusEl.dataset.releaseUrl = res.url || '';
+  } else {
+    statusEl.textContent = t('updateLatest', `v${res.latestVersion}`);
+  }
+});
+$('updateStatusText')?.addEventListener('click', () => {
+  const url = $('updateStatusText')?.dataset?.releaseUrl;
+  if (url) tiny.api.call('openExternal', { url }).catch(() => {});
+});
+async function runDiagExport(btnEl) {
+  if (!btnEl) return;
+  const orig = btnEl.textContent;
+  btnEl.disabled = true;
+  try {
+    const res = await tiny.api.call('exportDiagnostics', { version: '1.7.0', incidents: loadIncidentLog() });
+    if (res?.ok) {
+      btnEl.textContent = t('diagSaved');
+      if (res.path) tiny.api.call('revealInFinder', { path: res.path }).catch(() => {});
+    }
+  } finally {
+    setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 2000);
+  }
+}
+$('btnSettingsDiag')?.addEventListener('click', () => runDiagExport($('btnSettingsDiag')));
+$('btnHomeDiag')?.addEventListener('click', () => runDiagExport($('btnHomeDiag')));
+$('btnHomeSpeedtest')?.addEventListener('click', () => {
+  setActiveTab('network');
+  setTimeout(() => $('btnSpeedtest')?.click(), 80);
+});
+$('homeInsightBar')?.addEventListener('click', () => {
+  const tab = $('homeInsightBar')?.dataset?.insightTab;
+  if (tab) setActiveTab(tab);
+});
+$('cpuChartRanges')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-range-sec]');
+  if (!pill) return;
+  activeCpuRangeSec = Number(pill.dataset.rangeSec) || 60;
+  document.querySelectorAll('#cpuChartRanges [data-range-sec]').forEach((b) => b.classList.toggle('active', Number(b.dataset.rangeSec) === activeCpuRangeSec));
+  if (activeCpuRangeSec <= 60 && latestTelemetrySnap) renderTelemetry(latestTelemetrySnap, true);
+  else refreshRangeSparkline('cpu', true);
+});
+$('netChartRanges')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-range-sec]');
+  if (!pill) return;
+  activeNetRangeSec = Number(pill.dataset.rangeSec) || 60;
+  document.querySelectorAll('#netChartRanges [data-range-sec]').forEach((b) => b.classList.toggle('active', Number(b.dataset.rangeSec) === activeNetRangeSec));
+  if (activeNetRangeSec <= 60 && latestTelemetrySnap) renderTelemetry(latestTelemetrySnap, true);
+  else refreshRangeSparkline('net', true);
+});
+$('diskTreemapSvg')?.addEventListener('click', (ev) => {
+  const rect = ev.target.closest('[data-drill-dir]');
+  if (rect && rect.dataset.drillDir) triggerDiskUsageScan(rect.dataset.drillDir);
+});
+
+document.addEventListener('click', (ev) => {
+  const sd = $('settingsDrawer');
+  if (sd && !sd.hidden && !sd.contains(ev.target) && !ev.target.closest('#btnSettings')) {
+    toggleSettingsDrawer(false);
+  }
+  const inc = $('incidentsDrawer');
+  if (inc && !inc.hidden && !inc.contains(ev.target) && !ev.target.closest('#btnIncidents')) {
+    toggleIncidentsDrawer(false);
+  }
+});
 
 $('btnIncidents')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
@@ -3179,13 +2871,85 @@ $('btnCloseIncidents')?.addEventListener('click', (ev) => {
   toggleIncidentsDrawer(false);
 });
 
+$('incidentsFilters')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-inc-filter]');
+  if (!pill) return;
+  activeIncidentFilter = pill.dataset.incFilter || 'all';
+  document.querySelectorAll('#incidentsFilters [data-inc-filter]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.incFilter === activeIncidentFilter);
+  });
+  renderIncidentsLog();
+});
+
+$('incidentsList')?.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-inc-culprit]');
+  if (!btn) return;
+  ev.stopPropagation();
+  const cName = btn.dataset.incCulprit;
+  if (!cName) return;
+  const targetTab = btn.dataset.incTab === 'top-ram' ? 'top-ram' : 'top-cpu';
+  procsSearchQuery = cName;
+  if ($('procsFilterInput')) $('procsFilterInput').value = cName;
+  toggleIncidentsDrawer(false);
+  setActiveTab(targetTab);
+});
+
+$('btnCopyIncidents')?.addEventListener('click', async (ev) => {
+  ev.stopPropagation();
+  const btn = $('btnCopyIncidents');
+  const txt = buildIncidentExportText(loadIncidentLog());
+  try {
+    await navigator.clipboard.writeText(txt);
+    btn.textContent = t('incidentsCopied');
+    setTimeout(() => { btn.textContent = t('incidentsCopy'); }, 1800);
+  } catch (_) {}
+});
+
+$('btnExportIncidents')?.addEventListener('click', async (ev) => {
+  ev.stopPropagation();
+  const btn = $('btnExportIncidents');
+  const items = loadIncidentLog();
+  const txt = buildIncidentExportText(items);
+  const filename = `latata-hub-incidents-${getTodayDateKey()}.txt`;
+  try {
+    const res = await tiny.api.call('exportIncidentLog', { content: txt, filename });
+    if (res?.ok) {
+      btn.textContent = t('incidentsExported');
+      if (res.path) tiny.api.call('revealInFinder', { path: res.path }).catch(() => {});
+      setTimeout(() => { btn.textContent = t('incidentsExport'); }, 2200);
+    }
+  } catch (_) {}
+});
+
+let pendingClearIncidents = false;
+let clearIncidentsTimer = null;
 $('btnClearIncidents')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
+  const btn = $('btnClearIncidents');
+  if (!pendingClearIncidents) {
+    pendingClearIncidents = true;
+    btn.textContent = t('incidentsClearConfirm');
+    clearTimeout(clearIncidentsTimer);
+    clearIncidentsTimer = setTimeout(() => {
+      pendingClearIncidents = false;
+      btn.textContent = t('incidentsClear');
+    }, 3000);
+    return;
+  }
+  pendingClearIncidents = false;
+  clearTimeout(clearIncidentsTimer);
+  btn.textContent = t('incidentsClear');
   try {
     localStorage.removeItem(INCIDENT_LOG_KEY);
   } catch (_) {}
   recordedIncidentKeys.clear();
   renderIncidentsLog();
+});
+
+$('uiScaleSeg')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('[data-ui-scale]');
+  if (!pill) return;
+  applyUiScale(Number(pill.dataset.uiScale) || 1, true);
 });
 
 $('trayModeSeg')?.addEventListener('click', (ev) => {
@@ -3226,6 +2990,31 @@ document.addEventListener('keydown', (ev) => {
   const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
   const isTyping = tag === 'input' || tag === 'textarea' || ev.target?.isContentEditable;
 
+  // Keyboard activation for role="button" elements (rings, chips, pills, disk bar)
+  if (!isTyping && (ev.key === 'Enter' || ev.key === ' ')) {
+    const roleBtn = ev.target?.closest?.('[role="button"]');
+    if (roleBtn && roleBtn.tagName.toLowerCase() !== 'button') {
+      ev.preventDefault();
+      roleBtn.click();
+      return;
+    }
+  }
+
+  if ((ev.metaKey || ev.ctrlKey) && (ev.key === '+' || ev.key === '=')) {
+    ev.preventDefault();
+    stepUiScale(1);
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && (ev.key === '-' || ev.key === '_')) {
+    ev.preventDefault();
+    stepUiScale(-1);
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === '0') {
+    ev.preventDefault();
+    applyUiScale(1, true);
+    return;
+  }
   if ((ev.metaKey || ev.ctrlKey) && ['1', '2', '3', '4', '5', '6'].includes(ev.key)) {
     ev.preventDefault();
     const tabMap = ['dashboard', 'procs', 'disk', 'cleaner', 'network', 'sensors'];
@@ -3292,519 +3081,6 @@ function hideTooltip() {
   }
 }
 
-const TOOLTIP_DICTIONARY = [
-  {
-    match: (el) => el.id === 'liveDot',
-    pl: {
-      title: '🟢 Połączenie z systemem',
-      desc: 'Aktywna dwustronna komunikacja IPC z silnikiem txiki.js i natywnym modułem macmon.',
-    },
-    en: {
-      title: '🟢 System IPC Connection',
-      desc: 'Active bidirectional IPC communication with the txiki.js engine and native macmon helper.',
-    },
-  },
-  {
-    match: (el) => el.id === 'pillAutostart' || el.closest?.('#pillAutostart'),
-    pl: {
-      title: '🚀 Autostart (Launch at Login)',
-      desc: 'Automatycznie uruchamia Latata.Hub w pasku menu po zalogowaniu do systemu macOS.',
-      hint: 'Kliknij, aby przełączyć Autostart (Wł. / Wył.)',
-    },
-    en: {
-      title: '🚀 Launch at Login',
-      desc: 'Automatically launches Latata.Hub in your macOS menu bar on system login.',
-      hint: 'Click to toggle Launch at Login (ON / OFF)',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnIncidents',
-    pl: {
-      title: '🕘 Historia incydentów (24h)',
-      desc: 'Dziennik ostatnich 20 alertów (przegrzania, RAM, bateria, sieć) z godziną i nazwą procesu.',
-      hint: 'Kliknij: Otwórz / zamknij historię zdarzeń',
-    },
-    en: {
-      title: '🕘 Incident Log (24h)',
-      desc: 'Log of the last 20 alerts (thermals, RAM, battery, network) with timestamp and culprit process.',
-      hint: 'Click: Toggle incident log',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnSettings',
-    pl: {
-      title: '⚙️ Ustawienia',
-      desc: 'Język (PL/EN), podpowiedzi, autostart, profil alertów termicznych (80°/85°/92°), skróty klawiszowe i wsparcie twórcy.',
-      hint: 'Kliknij: Otwórz / zamknij panel ustawień',
-    },
-    en: {
-      title: '⚙️ Settings',
-      desc: 'Language (PL/EN), tooltips, launch at login, thermal alert profile (80°/85°/92°), shortcuts, and creator support.',
-      hint: 'Click: Toggle settings drawer',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnToggleTooltips' || el.id === 'btnHomeToggleTooltips',
-    pl: {
-      title: '💡 Podpowiedzi (Tooltipy)',
-      desc: 'Włącza lub całkowicie wyłącza dymki informacyjne z opisami funkcji przy najechaniu myszą.',
-      hint: 'Kliknij, aby przełączyć tryb podpowiedzi',
-    },
-    en: {
-      title: '💡 Tips & Tooltips',
-      desc: 'Enables or completely disables dark-glass hover tooltip descriptions across the entire interface.',
-      hint: 'Click to toggle tooltips ON / OFF',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnCaffeinate',
-    pl: {
-      title: '☕ Tryb Caffeinate',
-      desc: 'Blokuje wygaszanie ekranu i uśpienie Maca (przydatne przy pobieraniu, renderowaniu lub prezentacjach).',
-      hint: 'Kliknij: Włącz / Wyłącz',
-    },
-    en: {
-      title: '☕ Caffeinate Mode',
-      desc: 'Prevents display sleep and Mac system idle sleep (useful for long renders, downloads, and presentations).',
-      hint: 'Click: Toggle Caffeinate ON / OFF',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnPin',
-    pl: {
-      title: '📌 Zawsze na wierzchu',
-      desc: 'Utrzymuje okno monitora nad wszystkimi innymi aplikacjami i przestrzeniami roboczymi macOS.',
-      hint: 'Kliknij: Przypnij / Tryb widżetu',
-    },
-    en: {
-      title: '📌 Always on Top',
-      desc: 'Keeps the widget floating above all other windows and across all macOS Spaces.',
-      hint: 'Click: Pin / Desktop widget mode',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnCompact',
-    pl: {
-      title: '📏 Rozmiar widżetu',
-      desc: 'Przełącza pomiędzy widokiem dopasowanym (356×548) a pełną kolumną (356×760).',
-      hint: 'Kliknij: Rozwiń / Zwiń',
-    },
-    en: {
-      title: '📏 Widget Size',
-      desc: 'Toggles between compact fitted mode (356×548) and full expanded column (356×760).',
-      hint: 'Click: Expand / Collapse',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'dashboard',
-    pl: {
-      title: '🏠 Ekran Home',
-      desc: 'Pulpit podsumowania Maca: 4 wskaźniki kołowe, baterie akcesoriów, pojemność dysku i stan łącza.',
-    },
-    en: {
-      title: '🏠 Home Dashboard',
-      desc: 'Mac overview dashboard: 4 activity rings, accessory batteries, storage capacity, and live glance.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'procs',
-    pl: {
-      title: '⚡ Menedżer procesów',
-      desc: 'Top 10 procesów obciążających procesor (CPU), pamięć (RAM) oraz aktywne porty sieciowe.',
-    },
-    en: {
-      title: '⚡ Process Manager',
-      desc: 'Top 10 CPU-heavy and memory-heavy processes plus active developer listening TCP ports.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'disk',
-    pl: {
-      title: '💾 Pamięć masowa (Dysk)',
-      desc: 'Pojemność dysku SSD/HDD, wolne miejsce oraz eksplorator największych folderów i plików.',
-    },
-    en: {
-      title: '💾 Disk Storage',
-      desc: 'SSD/HDD volume capacity, APFS purgeable space, and largest directories/files explorer.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'cleaner',
-    pl: {
-      title: '🧹 Smart Cleaner',
-      desc: 'Skanowanie i czyszczenie pamięci podręcznej aplikacji, logów, Kosza i plików tymczasowych.',
-    },
-    en: {
-      title: '🧹 Smart Cleaner',
-      desc: 'Scan and safely clean application caches, developer artifacts, logs, and user Trash.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'network',
-    pl: {
-      title: '🌐 Sieć i Wi-Fi',
-      desc: 'Bieżący transfer danych, wykres pobierania/wysyłania, opóźnienie ping i wbudowany speedtest.',
-    },
-    en: {
-      title: '🌐 Network & Wi-Fi',
-      desc: 'Real-time transfer rates, sparkline graph, Cloudflare ping latency, and built-in speedtest.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('nav-tab') && el.dataset.tab === 'sensors',
-    pl: {
-      title: '🌡 Sensory i Zasilanie',
-      desc: 'Temperatury procesora i GPU, stan ogniwa baterii, moc ładowarki USB-C i akcesoria Bluetooth.',
-    },
-    en: {
-      title: '🌡 Sensors & Power',
-      desc: 'CPU/GPU die thermals, battery pack health, USB-C adapter wattage, and Bluetooth accessories.',
-    },
-  },
-  {
-    match: (el) => el.id === 'subtabCpu',
-    pl: {
-      title: '💻 Procesor CPU',
-      desc: 'Top 10 procesów najbardziej obciążających rdzenie procesora Apple Silicon.',
-    },
-    en: {
-      title: '💻 CPU Processor',
-      desc: 'Top 10 processes consuming the most Apple Silicon CPU core cycles.',
-    },
-  },
-  {
-    match: (el) => el.id === 'subtabRam',
-    pl: {
-      title: '🧠 Pamięć RAM',
-      desc: 'Top 10 procesów zużywających najwięcej fizycznej pamięci operacyjnej RAM.',
-    },
-    en: {
-      title: '🧠 RAM Memory',
-      desc: 'Top 10 processes consuming the most physical and resident RAM memory.',
-    },
-  },
-  {
-    match: (el) => el.id === 'subtabPorts',
-    pl: {
-      title: '⇄ Porty TCP',
-      desc: 'Nasłuchujące porty sieciowe dev/localhost (serwery www, bazy danych, kontenery Docker).',
-    },
-    en: {
-      title: '⇄ TCP Ports',
-      desc: 'Listening developer and localhost ports (web servers, databases, Docker containers).',
-    },
-  },
-  {
-    match: (el) => el.dataset.jump === 'top-cpu' && el.classList.contains('hud-tile'),
-    pl: {
-      title: '💻 Procesor (CPU)',
-      desc: 'Całkowite obciążenie rdzeni procesora oraz temperatura układu SoC.',
-      hint: 'Kliknij: Zobacz listę procesów CPU',
-    },
-    en: {
-      title: '💻 CPU Processor',
-      desc: 'Total core load and Apple Silicon SoC die temperature.',
-      hint: 'Click: View CPU Top 10',
-    },
-  },
-  {
-    match: (el) => el.dataset.jump === 'top-ram' && el.classList.contains('hud-tile'),
-    pl: {
-      title: '🧠 Pamięć operacyjna (RAM)',
-      desc: 'Pamięć zajęta przez aplikacje i system wraz z poziomem presji pamięci.',
-      hint: 'Kliknij: Zobacz listę procesów RAM',
-    },
-    en: {
-      title: '🧠 RAM Memory',
-      desc: 'Active application and wired memory usage along with memory pressure level.',
-      hint: 'Click: View RAM Top 10',
-    },
-  },
-  {
-    match: (el) => el.dataset.jump === 'power' && el.classList.contains('hud-tile') && !el.id.startsWith('btSlot'),
-    pl: {
-      title: '⚡ Karta graficzna (GPU)',
-      desc: 'Wykorzystanie rdzeni graficznych Apple Silicon, silnika renderowania i temperatura.',
-      hint: 'Kliknij: Zobacz sensory i zasilanie',
-    },
-    en: {
-      title: '⚡ GPU Graphics',
-      desc: 'Apple Silicon GPU core utilization, renderer/tiler loads, and thermal metrics.',
-      hint: 'Click: View GPU & Thermals',
-    },
-  },
-  {
-    match: (el) => el.dataset.jump === 'network' && el.classList.contains('hud-tile'),
-    pl: {
-      title: '📶 Połączenie Wi-Fi',
-      desc: 'Jakość sygnału bezprzewodowego wyliczona z poziomu RSSI oraz szumów tła.',
-      hint: 'Kliknij: Zobacz szczegóły sieci',
-    },
-    en: {
-      title: '📶 Wi-Fi Connection',
-      desc: 'Wireless signal quality calculated from live RSSI signal strength and noise floor.',
-      hint: 'Click: View Network details',
-    },
-  },
-  {
-    match: (el) => el.id === 'btSlot0',
-    pl: {
-      title: '🔋 Bateria MacBooka',
-      desc: 'Bieżący poziom naładowania, moc zasilacza USB-C oraz kondycja ogniwa.',
-      hint: 'Kliknij: Zobacz szczegóły zasilania',
-    },
-    en: {
-      title: '🔋 MacBook Battery',
-      desc: 'Current battery percentage, USB-C adapter wattage, and cycle health.',
-      hint: 'Click: View Power details',
-    },
-  },
-  {
-    match: (el) => el.id === 'btSlot1' || el.id === 'btSlot2' || el.id === 'btSlot3',
-    pl: {
-      title: '🎧 Akcesorium Bluetooth',
-      desc: 'Poziom naładowania podłączonego urządzenia (słuchawki lewa/prawa, mysz, klawiatura, etui).',
-    },
-    en: {
-      title: '🎧 Bluetooth Accessory',
-      desc: 'Battery level of connected peripheral (earbuds L/R, mouse, keyboard, charging case).',
-    },
-  },
-  {
-    match: (el) => el.id === 'diskHudBar',
-    pl: {
-      title: '💾 Dysk SSD / HDD',
-      desc: 'Wolna i całkowita przestrzeń na dysku systemowym oraz bufory APFS.',
-      hint: 'Kliknij: Zobacz największe katalogi i pliki',
-    },
-    en: {
-      title: '💾 SSD Storage',
-      desc: 'Free and total space on the macOS boot volume plus APFS purgeable buffers.',
-      hint: 'Click: View Disk analyzer',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnHudCleaner',
-    pl: {
-      title: '🧹 Szybki Cleaner',
-      desc: 'Wykryte śmieci systemowe i pliki tymczasowe gotowe do bezpiecznego usunięcia.',
-      hint: 'Kliknij: Otwórz Smart Cleaner',
-    },
-    en: {
-      title: '🧹 Quick Cleaner',
-      desc: 'Scanned system junk and caches ready for safe cleanup.',
-      hint: 'Click: Open Smart Cleaner',
-    },
-  },
-  {
-    match: (el) => el.dataset.killPid,
-    pl: {
-      title: '✕ Zakończ proces',
-      desc: 'Wysyła bezpieczny sygnał zakończenia SIGTERM do wybranego procesu.',
-      hint: '<kbd>⌥ Option</kbd> + kliknięcie: Wymuś natychmiastowe zabicie (<kbd>kill -9</kbd>)',
-    },
-    en: {
-      title: '✕ Terminate Process',
-      desc: 'Sends a standard SIGTERM signal to gently terminate the process.',
-      hint: '<kbd>⌥ Option</kbd> + click: Force kill (<kbd>kill -9</kbd>)',
-    },
-  },
-  {
-    match: (el) => el.dataset.drillDir,
-    pl: {
-      title: '📁 Eksploruj folder',
-      desc: 'Przejdź w głąb tego katalogu, aby sprawdzić które podfoldery zajmują najwięcej miejsca.',
-      hint: 'Kliknij: Otwórz ten katalog w analizatorze',
-    },
-    en: {
-      title: '📁 Drill into Folder',
-      desc: 'Inspect this directory to identify which subfolders consume the most space.',
-      hint: 'Click: Open this directory in analyzer',
-    },
-  },
-  {
-    match: (el) => el.dataset.revealPath,
-    pl: {
-      title: '📂 Pokaż w Finderze',
-      desc: 'Otwiera systemowe okno Findera i podświetla ten element na dysku.',
-      hint: 'Kliknij: Otwórz w Finderze',
-    },
-    en: {
-      title: '📂 Reveal in Finder',
-      desc: 'Opens a native macOS Finder window highlighting this file or directory.',
-      hint: 'Click: Reveal in Finder',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnHomeCleanRam' || el.id === 'btnCleanRam' || el.id === 'btnCleanRamAlt',
-    pl: {
-      title: '🌐 Odświeżanie DNS',
-      desc: 'Opróżnia pamięć podręczną DNS (dscacheutil) i odświeża podgląd pamięci RAM. System macOS sam zarządza buforami RAM.',
-      hint: 'Kliknij: Odśwież pamięć DNS',
-    },
-    en: {
-      title: '🌐 Flush DNS Cache',
-      desc: 'Flushes the DNS resolver cache via dscacheutil and refreshes RAM stats. macOS manages RAM buffers automatically.',
-      hint: 'Click: Flush DNS cache',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnSpeedtest',
-    pl: {
-      title: '⚡ Test prędkości łącza',
-      desc: 'Mierzy rzeczywistą przepustowość pobierania i wysyłania łącząc się z brzegami CDN Cloudflare.',
-      hint: 'Kliknij: Uruchom Speedtest',
-    },
-    en: {
-      title: '⚡ Network Speedtest',
-      desc: 'Measures live download throughput against Cloudflare Edge CDN servers.',
-      hint: 'Click: Run Speedtest',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnScanJunk',
-    pl: {
-      title: '🔍 Skanowanie śmieci',
-      desc: 'Sprawdza katalogi pamięci podręcznej Caches, logi deweloperskie i Kosz pod kątem zbędnych plików.',
-      hint: 'Kliknij: Rozpocznij skanowanie',
-    },
-    en: {
-      title: '🔍 Scan Junk Files',
-      desc: 'Scans application caches, developer build artifacts, logs, and Trash.',
-      hint: 'Click: Start scan',
-    },
-  },
-  {
-    match: (el) => el.id === 'btnCleanJunk',
-    pl: {
-      title: '🗑️ Oczyść system',
-      desc: 'Trwale usuwa zaznaczone pliki tymczasowe, bufory aplikacji i opróżnia Kosz użytkownika.',
-      hint: 'Kliknij: Usuń zaznaczone śmieci',
-    },
-    en: {
-      title: '🗑️ Clean System',
-      desc: 'Permanently deletes selected temporary caches, application buffers, and empties Trash.',
-      hint: 'Click: Clean selected junk',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-chip') && el.dataset.jump === 'power' && el.querySelector('#homeChipTemp'),
-    pl: {
-      title: '🌡 Termika Apple Silicon',
-      desc: 'Maksymalna temperatura układu scalonego SoC (rdzenie CPU, GPU i silnik Neural Engine).',
-      hint: 'Kliknij: Przejdź do sensorów',
-    },
-    en: {
-      title: '🌡 SoC Thermals',
-      desc: 'Peak package temperature across CPU, GPU, and Neural Engine cores.',
-      hint: 'Click: View Sensors',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-chip') && el.dataset.jump === 'power' && el.querySelector('#homeChipBatt'),
-    pl: {
-      title: '🔋 Diagnostyka ogniwa',
-      desc: 'Bieżąca kondycja baterii w stosunku do pojemności fabrycznej oraz łączna liczba cykli ładowania.',
-      hint: 'Kliknij: Przejdź do zasilania',
-    },
-    en: {
-      title: '🔋 Battery Health',
-      desc: 'Current battery health against design capacity and total charge cycle count.',
-      hint: 'Click: View Battery',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-chip') && el.dataset.jump === 'network',
-    pl: {
-      title: '⚡ Jakość łącza (Ping)',
-      desc: 'Średni czas podróży pakietu sieciowego w ms oraz aktualna prędkość pobierania.',
-      hint: 'Kliknij: Przejdź do parametrów sieci',
-    },
-    en: {
-      title: '⚡ Network Latency (Ping)',
-      desc: 'Round-trip ICMP packet latency in milliseconds and real-time download throughput.',
-      hint: 'Click: View Network',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-sys-pill') && el.dataset.jump === 'top-cpu',
-    pl: {
-      title: '📊 Obciążenie systemu (Load)',
-      desc: 'Średnia liczba wątków oczekujących na procesor w oknie 1 minuty oraz 5 minut.',
-    },
-    en: {
-      title: '📊 System Load Average',
-      desc: 'Average number of runnable threads waiting for CPU scheduling over 1m and 5m.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-sys-pill') && el.dataset.jump === 'top-ram',
-    pl: {
-      title: '🔄 Pamięć wymiany (Swap)',
-      desc: 'Ilość danych przeniesionych tymczasowo z pamięci RAM na szybki dysk SSD.',
-    },
-    en: {
-      title: '🔄 Swap Memory',
-      desc: 'Virtual memory pages temporarily swapped from RAM out to SSD storage.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('home-sys-pill') && el.dataset.jump === 'dev',
-    pl: {
-      title: '🐳 Środowisko Docker',
-      desc: 'Status silnika kontenerów Docker Desktop / OrbStack i pamięć zaalokowana przez kontenery.',
-    },
-    en: {
-      title: '🐳 Docker Environment',
-      desc: 'Status of Docker Desktop / OrbStack runtime and container allocated memory.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('mini-strip-item') && el.querySelector('.strip-icon.down'),
-    pl: {
-      title: '↓ Prędkość pobierania',
-      desc: 'Aktualna przepustowość danych pobieranych z sieci w czasie rzeczywistym.',
-    },
-    en: {
-      title: '↓ Download Rate',
-      desc: 'Current inbound network throughput in real time.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('mini-strip-item') && el.querySelector('.strip-icon.up'),
-    pl: {
-      title: '↑ Prędkość wysyłania',
-      desc: 'Aktualna przepustowość danych wysyłanych do sieci w czasie rzeczywistym.',
-    },
-    en: {
-      title: '↑ Upload Rate',
-      desc: 'Current outbound network throughput in real time.',
-    },
-  },
-  {
-    match: (el) => el.classList.contains('mini-strip-item') && el.querySelector('#stripPing'),
-    pl: {
-      title: '⚡ Opóźnienie sieci (Ping)',
-      desc: 'Czas odpowiedzi pakietu ICMP do najbliższego serwera DNS Cloudflare (1.1.1.1).',
-    },
-    en: {
-      title: '⚡ Ping Latency',
-      desc: 'ICMP round-trip latency to the nearest Cloudflare DNS resolver (1.1.1.1).',
-    },
-  },
-  {
-    match: (el) => el.id === 'stripPortsItem',
-    pl: {
-      title: '⇄ Porty sieciowe',
-      desc: 'Liczba aktywnych portów TCP nasłuchujących połączeń na Twoim Macu.',
-    },
-    en: {
-      title: '⇄ Listening Ports',
-      desc: 'Count of active TCP ports listening for incoming connections.',
-    },
-  },
-];
-
 function resolveTooltipInfo(target) {
   if (!target) return null;
 
@@ -3866,25 +3142,32 @@ function showTooltipFor(target, info) {
   }
 
   tooltipEl.hidden = false;
-  // Position calculation
+  // Position calculation (compensate for CSS zoom on <html> in WKWebView)
+  const z = parseFloat(document.documentElement.style.zoom) || 1;
   const rect = target.getBoundingClientRect();
   const tipRect = tooltipEl.getBoundingClientRect();
   const pad = 8;
-  const winW = window.innerWidth;
-  const winH = window.innerHeight;
+  const winW = window.innerWidth / z;
+  const winH = window.innerHeight / z;
+  const rLeft = rect.left / z;
+  const rTop = rect.top / z;
+  const rBottom = rect.bottom / z;
+  const rWidth = rect.width / z;
+  const tWidth = tipRect.width / z;
+  const tHeight = tipRect.height / z;
 
   // Horizontal position: center on target, clamped within screen
-  let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
-  left = Math.max(pad, Math.min(winW - tipRect.width - pad, left));
+  let left = rLeft + (rWidth / 2) - (tWidth / 2);
+  left = Math.max(pad, Math.min(winW - tWidth - pad, left));
 
   // Vertical position: prefer below if room, else above
   let top = 0;
-  if (rect.bottom + tipRect.height + 6 < winH) {
-    top = rect.bottom + 6;
-  } else if (rect.top - tipRect.height - 6 > 0) {
-    top = rect.top - tipRect.height - 6;
+  if (rBottom + tHeight + 6 < winH) {
+    top = rBottom + 6;
+  } else if (rTop - tHeight - 6 > 0) {
+    top = rTop - tHeight - 6;
   } else {
-    top = Math.max(pad, Math.min(winH - tipRect.height - pad, rect.top));
+    top = Math.max(pad, Math.min(winH - tHeight - pad, rTop));
   }
 
   tooltipEl.style.left = `${Math.round(left)}px`;
@@ -3976,13 +3259,6 @@ document.addEventListener('click', hideTooltip, true);
 
 if ($('btnToggleTooltips')) {
   $('btnToggleTooltips').addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    setTooltipsEnabled(!tooltipsEnabled);
-  });
-}
-
-if ($('btnHomeToggleTooltips')) {
-  $('btnHomeToggleTooltips').addEventListener('click', (ev) => {
     ev.stopPropagation();
     setTooltipsEnabled(!tooltipsEnabled);
   });
@@ -4084,7 +3360,7 @@ function showSmartAlert(alert) {
     }
   }
 
-  // Record notable alert transitions in the 24h incident log (deduplicated per episode)
+  // Record notable alert transitions in the 7-day incident log (deduplicated per episode)
   if (alert.status === 'active' || alert.status === 'resolved' || alert.status === 'info') {
     saveIncidentEntry(alert);
   }
@@ -4205,15 +3481,11 @@ async function boot() {
     }
 
     if (document.hidden && hasCompletedFirstRender) {
-      netDownHistory.push((snap.network?.rxBytesPerSec || 0) / 1024);
-      if (netDownHistory.length > HISTORY_LEN) netDownHistory.shift();
-      netUpHistory.push((snap.network?.txBytesPerSec || 0) / 1024);
-      if (netUpHistory.length > HISTORY_LEN) netUpHistory.shift();
-      cpuHistory.push(snap.cpu?.totalPercent || 0);
-      if (cpuHistory.length > HISTORY_LEN) cpuHistory.shift();
+      pushTelemetryHistory(snap);
       return;
     }
 
+    pushTelemetryHistory(snap);
     renderTelemetry(snap, false);
   });
 
@@ -4235,16 +3507,20 @@ async function boot() {
   tiny.api
     .call('uiHello', { visible: !document.hidden })
     .then((res) => {
+      if (res?.alertHistory) mergeBackendAlertHistory(res.alertHistory);
       if (res?.activeAlert) showSmartAlert(res.activeAlert);
     })
     .catch(() => {});
   tiny.api.call('setTooltipsState', { enabled: tooltipsEnabled }).catch(() => {});
   pushAlertConfigToBackend();
+  pushUiPreferencesToBackend();
+  applyUiScale(alertUiScale, alertUiScale !== 1);
 
   setLanguage(currentLang);
   updateVisibleCards();
   try {
     const snap = await tiny.api.call('getSnapshot');
+    pushTelemetryHistory(snap);
     renderTelemetry(snap, true);
   } catch (err) {
     console.error('Initial snapshot error:', err);
@@ -4257,7 +3533,10 @@ async function boot() {
       tiny.api
         .call('getSnapshot')
         .then((snap) => {
-          if (snap) renderTelemetry(snap, true);
+          if (snap) {
+            pushTelemetryHistory(snap);
+            renderTelemetry(snap, true);
+          }
         })
         .catch(() => {});
     }

@@ -65,7 +65,16 @@ async function runMacmonNativeTest() {
     assert(typeof p1.name === 'string' && p1.name.length > 0, `Process item has non-empty name (${p1.name})`);
     assert(typeof p1.mem === 'number' && p1.mem >= 0, `Process item has memory counter (${p1.mem} bytes)`);
     assert(typeof p1.cpuNs === 'number', `Process item has cpuNs counter (${p1.cpuNs} ns)`);
+    assert(typeof p1.diskReadBytes === 'number' && typeof p1.diskWriteBytes === 'number', 'Process item includes disk I/O counters (diskReadBytes/diskWriteBytes)');
   }
+  assert(typeof data.network?.vpnActive === 'boolean', `Network includes vpnActive flag (${data.network?.vpnActive})`);
+
+  // Sleep blockers contract (--sleep-blockers)
+  const sbProc = tjs.spawn([bin, '--sleep-blockers'], { stdout: 'pipe', stderr: 'ignore' });
+  const sbOut = await sbProc.stdout.text();
+  const sbStatus = await sbProc.wait();
+  const sbData = JSON.parse(sbOut || '{}');
+  assert(sbStatus.exit_status === 0 && Array.isArray(sbData.blockers), `Native macmon --sleep-blockers returned valid blockers array (${sbData.blockers?.length ?? 'err'})`);
 
   // Bluetooth & Caffeinate validation
   assert(Array.isArray(data.bluetooth), `Bluetooth batteries array returned (count: ${data.bluetooth?.length})`);
@@ -355,7 +364,7 @@ async function runConfigAndIntegrityTest() {
   assert(tinyConfig.name === 'latata-hub', `tinyjs.json name is 'latata-hub' (${tinyConfig.name})`);
   assert(tinyConfig.title === 'Latata.Hub', `tinyjs.json title is 'Latata.Hub' (${tinyConfig.title})`);
   assert(tinyConfig.id === 'app.tinyjs.latata.hub', `tinyjs.json id is 'app.tinyjs.latata.hub' (${tinyConfig.id})`);
-  assert(tinyConfig.version === '1.6.0', `tinyjs.json version is '1.6.0' (${tinyConfig.version})`);
+  assert(tinyConfig.version === '1.7.0', `tinyjs.json version is '1.7.0' (${tinyConfig.version})`);
   assert(tinyConfig.windowPlacement === true, 'tinyjs.json enables windowPlacement persistence');
   assert(typeof tinyConfig.permissions?.downloads === 'string' && tinyConfig.permissions.downloads.length > 0, 'tinyjs.json declares permissions.downloads');
   assert(typeof tinyConfig.permissions?.desktop === 'string' && tinyConfig.permissions.desktop.length > 0, 'tinyjs.json declares permissions.desktop');
@@ -388,6 +397,9 @@ async function runConfigAndIntegrityTest() {
   assert(htmlText.includes('id="trayModeSeg"'), 'index.html includes #trayModeSeg tray mode selector');
   assert(htmlText.includes('id="tempSocPeak"'), 'index.html includes #tempSocPeak daily peak readout');
   assert(htmlText.includes('id="powerDrainList"'), 'index.html includes #powerDrainList energy draw block');
+  assert(htmlText.includes('id="uiScaleSeg"'), 'index.html includes #uiScaleSeg readability scale selector');
+  assert(htmlText.includes('id="incidentsFilters"'), 'index.html includes #incidentsFilters severity pills');
+  assert(htmlText.includes('id="btnExportIncidents"'), 'index.html includes #btnExportIncidents export trigger');
   assert(htmlText.includes('id="smartAlertLiveBadge"'), 'index.html includes #smartAlertLiveBadge live indicator');
   assert(htmlText.includes('id="smartAlertCulprit"'), 'index.html includes #smartAlertCulprit culprit label');
   assert(htmlText.includes('id="btnSmartAlertAction"'), 'index.html includes #btnSmartAlertAction action button');
@@ -401,14 +413,108 @@ async function runConfigAndIntegrityTest() {
 
   const appJsRaw = await tjs.readFile(base + '/src/frontend/app.js');
   const appJsCode = dec.decode(appJsRaw);
+  const stripEsm = (s) =>
+    s
+      .replace(/^import\s+\{[^}]*\}\s+from\s+['"][^'"]+['"];\s*$/gm, '')
+      .replace(/^export\s+(?=(const|let|var|function|class|async\s+function)\b)/gm, '');
   let appJsSyntaxOk = true;
+  const utilsRaw = dec.decode(await tjs.readFile(base + '/src/frontend/js/utils.js'));
+  const i18nRaw = dec.decode(await tjs.readFile(base + '/src/frontend/js/i18n.js'));
+  const tooltipsRaw = dec.decode(await tjs.readFile(base + '/src/frontend/js/tooltips.js'));
   try {
-    new Function(appJsCode);
+    new Function(stripEsm(utilsRaw) + '\n' + stripEsm(i18nRaw) + '\n' + stripEsm(tooltipsRaw) + '\n' + stripEsm(appJsCode));
   } catch (err) {
     appJsSyntaxOk = false;
-    console.error('  SyntaxError in src/frontend/app.js:', err);
+    console.error('  SyntaxError in src/frontend modules:', err);
   }
-  assert(appJsSyntaxOk, 'src/frontend/app.js passes strict JS syntax validation (no duplicate const/SyntaxError)');
+  assert(appJsSyntaxOk, 'src/frontend ES modules pass strict JS syntax validation');
+
+  // Strict I18N PL/EN key parity check
+  const i18nMod = await import('../src/frontend/js/i18n.js');
+  const plKeys = new Set(Object.keys(i18nMod.I18N.pl));
+  const enKeys = new Set(Object.keys(i18nMod.I18N.en));
+  const missingInEn = [...plKeys].filter((k) => !enKeys.has(k));
+  const missingInPl = [...enKeys].filter((k) => !plKeys.has(k));
+  assert(
+    missingInEn.length === 0 && missingInPl.length === 0,
+    `I18N key parity: PL(${plKeys.size}) == EN(${enKeys.size}) (missingEN: ${missingInEn.join(',') || 'none'}, missingPL: ${missingInPl.join(',') || 'none'})`
+  );
+
+  // Typography floor (>= 10px) & native <button> A11y check
+  const fontSizes = [...cssText.matchAll(/font-size:\s*([0-9.]+)px/g)].map((m) => parseFloat(m[1]));
+  const minFont = Math.min(...fontSizes);
+  assert(minFont >= 10, `All CSS font-size values are >= 10px (min found: ${minFont}px)`);
+  assert(!/<div\s+class="(?:hud-tile|home-chip|home-sys-pill)[\s"]/.test(htmlText), 'Interactive tiles, chips, and status pills use native <button>');
+
+  // Audit Regression Guards: CSS variables, A11y, Sparkline isolation, i18n & Version Parity
+  const definedCssVars = new Set([...cssText.matchAll(/--([a-zA-Z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const usedCssVars = [...new Set([...cssText.matchAll(/var\(--([a-zA-Z0-9-]+)\)/g)].map((m) => m[1]))];
+  const missingCssVars = usedCssVars.filter((v) => !definedCssVars.has(v));
+  assert(missingCssVars.length === 0, `All CSS var(--*) references are defined (missing: ${missingCssVars.join(', ') || 'none'})`);
+  assert(cssText.includes(':focus-visible'), 'style.css defines :focus-visible outline for keyboard navigation');
+  assert(!cssText.includes('.home-support-card') && !cssText.includes('.chip-badge'), 'style.css has removed dead legacy selectors (.home-support-card, .chip-badge)');
+  assert(htmlText.includes('role="tablist"') && htmlText.includes('role="dialog"') && htmlText.includes('aria-live="polite"'), 'index.html includes ARIA tablist, dialog, and live status landmarks');
+  assert(!htmlText.includes('<span class="strip-muted">Dysk</span>'), 'index.html no longer has hardcoded Polish "Dysk" inside mini-strip');
+  assert(!htmlText.includes('Historia incydentów (24h)'), 'index.html no longer has stale "24h" incidents tooltip');
+
+  const rtStart = appJsCode.indexOf('function renderTelemetry(');
+  const rtEnd = appJsCode.indexOf('async function triggerDiskUsageScan(', rtStart);
+  const rtBody = rtStart !== -1 && rtEnd !== -1 ? appJsCode.slice(rtStart, rtEnd) : '';
+  assert(rtBody.length > 0 && !rtBody.includes('History.push('), 'renderTelemetry() no longer pushes duplicate points into sparkline histories');
+
+  const stStart = appJsCode.indexOf('function setTooltipsEnabled(');
+  const stEnd = appJsCode.indexOf('\n}\n', stStart);
+  const stBody = stStart !== -1 && stEnd !== -1 ? appJsCode.slice(stStart, stEnd) : '';
+  assert(stBody.length > 0 && !stBody.includes('portsFilterPlaceholder') && !stBody.includes('renderSpeedtestHistory'), 'setTooltipsEnabled() has no stray copy-pasted UI reset block');
+
+  const expectedVer = pkgConfig.version;
+  const readmeEn = dec.decode(await tjs.readFile(base + '/README.md'));
+  const readmePl = dec.decode(await tjs.readFile(base + '/README.pl.md'));
+  const installEn = dec.decode(await tjs.readFile(base + '/assets/INSTALL (EN).txt'));
+  const installPl = dec.decode(await tjs.readFile(base + '/assets/INSTRUKCJA (PL).txt'));
+  assert(
+    tinyConfig.version === expectedVer &&
+      readmeEn.includes(`v${expectedVer}`) &&
+      readmePl.includes(`v${expectedVer}`) &&
+      installEn.includes(`v${expectedVer}`) &&
+      installPl.includes(`v${expectedVer}`),
+    `Version parity across package.json, tinyjs.json, README*.md, and INSTALL*.txt (v${expectedVer})`
+  );
+
+  // Oversized incident export guard & new v1.6.1+ audit APIs
+  const mainForGuards = await import('../src/backend/main.js');
+  const bigExport = await mainForGuards.api.exportIncidentLog({ content: 'x'.repeat(520 * 1024) }, {});
+  assert(bigExport?.ok === false && bigExport?.error === 'CONTENT_TOO_LARGE', 'exportIncidentLog rejects oversized payloads (>512 KB)');
+  assert(typeof mainForGuards.api.getSleepBlockers === 'function', 'api.getSleepBlockers is exported function');
+  assert(typeof mainForGuards.api.getTelemetryHistory === 'function', 'api.getTelemetryHistory is exported function');
+  assert(typeof mainForGuards.api.getDebugLog === 'function', 'api.getDebugLog is exported function');
+  assert(typeof mainForGuards.api.setUiPreferences === 'function', 'api.setUiPreferences is exported function');
+  assert(typeof mainForGuards.api.checkForUpdates === 'function', 'api.checkForUpdates is exported function');
+  assert(typeof mainForGuards.api.exportDiagnostics === 'function', 'api.exportDiagnostics is exported function');
+  assert(typeof mainForGuards.stopMacmonStream === 'function', 'stopMacmonStream is exported function');
+
+  const histRes = await mainForGuards.api.getTelemetryHistory({ rangeSec: 3600 }, {});
+  assert(histRes?.ok === true && Array.isArray(histRes.samples), 'getTelemetryHistory returns samples array');
+  const dbgRes = await mainForGuards.api.getDebugLog({}, {});
+  assert(dbgRes?.ok === true && Array.isArray(dbgRes.errors), 'getDebugLog returns backend error ring-buffer');
+
+  // Verify macmon --stream NDJSON emits compact payload (< 30 KB), handles stdin ports:1 toggle & exits on SIGTERM
+  const streamProc = tjs.spawn([base + '/executables/macmon', '--stream', '400', '--no-ports'], { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' });
+  const streamReader = streamProc.stdout.getReader();
+  const { value: chunk } = await streamReader.read();
+  const streamWriter = streamProc.stdin.getWriter();
+  try { streamWriter.write(new TextEncoder().encode('ports:1\n')); } catch (_) {}
+  const { value: chunk2 } = await streamReader.read();
+  streamProc.kill();
+  try { streamReader.releaseLock(); streamWriter.releaseLock(); } catch (_) {}
+  await streamProc.wait();
+  const firstLine = new TextDecoder().decode(chunk || new Uint8Array()).split('\n')[0] || '';
+  const secondLine = new TextDecoder().decode(chunk2 || new Uint8Array()).split('\n')[0] || '';
+  const streamObj = JSON.parse(firstLine || '{}');
+  const streamObj2 = JSON.parse(secondLine || '{}');
+  assert(firstLine.length > 100 && firstLine.length < 30000 && Array.isArray(streamObj.processes), `macmon --stream emits compact NDJSON (${firstLine.length} bytes, procs=${streamObj.processes?.length})`);
+  assert(Array.isArray(streamObj2.ports) && streamObj2.ports.length >= 1, `macmon --stream dynamic stdin ports:1 works (${streamObj2.ports?.length} ports)`);
+  assert(streamObj.portsTruncated === 0 || typeof streamObj.portsTruncated === 'number', `macmon --stream reports portsTruncated (${streamObj.portsTruncated})`);
 
   const creditsStat = await tjs.stat(base + '/assets/Credits.html').catch(() => null);
   assert(creditsStat !== null && (creditsStat.size || 0) > 100, 'assets/Credits.html exists');
@@ -549,6 +655,11 @@ async function runSmartAlertsLifecycleTest() {
   // 7. Alert config API (thermal profiles & batt-80 toggle) + macmon --no-ports optimization
   assert(typeof mainMod.api.setActiveView === 'function', 'api.setActiveView is exported function');
   assert(typeof mainMod.api.setAlertConfig === 'function', 'api.setAlertConfig is exported function');
+  assert(typeof mainMod.api.setUiScale === 'function', 'api.setUiScale is exported function');
+  assert(typeof mainMod.api.exportIncidentLog === 'function', 'api.exportIncidentLog is exported function');
+  const scaleRes = await mainMod.api.setUiScale({ scale: 1.15 }, mockAlertApp);
+  assert(scaleRes?.ok === true && scaleRes?.scale === 1.15 && scaleRes?.width > 356, 'setUiScale scales window proportionally');
+  await mainMod.api.setUiScale({ scale: 1 }, mockAlertApp);
   const viewRes = await mainMod.api.setActiveView({ tab: 'procs', sub: 'dev' }, mockAlertApp);
   assert(viewRes?.ok === true && viewRes?.sub === 'dev', 'setActiveView stores active UI tab/sub');
 

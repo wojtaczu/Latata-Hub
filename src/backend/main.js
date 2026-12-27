@@ -4,7 +4,10 @@
 let prevCpus = null;
 let prevNet = null;
 let prevProcs = new Map();
+let prevProcsIo = new Map();
 let prevProcsAt = 0;
+let lastSleepBlockers = [];
+let lastSleepBlockersAt = 0;
 let sessionStartNet = null;
 let macmonBinPath = null;
 let latestPingMs = null;
@@ -51,6 +54,154 @@ let alertThermalResolveC = 78;
 let alertThermalEscalateC = 95;
 let alertBatt80Enabled = true;
 let trayDisplayMode = 'cpu-ram'; // 'cpu-ram' | 'cpu-temp' | 'icon-only'
+let uiScale = 1; // 1 | 1.15 | 1.3
+let widgetDisplayMode = 'desktop'; // 'desktop' | 'popover'
+let uiTheme = 'dark'; // 'auto' | 'dark' | 'light'
+let uiDensity = 'compact'; // 'compact' | 'comfortable'
+let autoUpdateCheck = false;
+let skipRunningClean = true;
+let latestUpdateInfo = null;
+let lastPortsTruncated = 0;
+let macmonStreamProc = null;
+let macmonStreamLatest = null;
+let macmonStreamLatestAt = 0;
+let macmonStreamWriter = null;
+let macmonStreamLastPorts = null;
+let macmonStreamStarting = false;
+let macmonStreamDisabled = false;
+
+// Backend Error Ring-Buffer (last 40 errors, surfaced in Diagnostics & getDebugLog)
+const errorRingBuffer = [];
+function logError(scope, err) {
+  const entry = {
+    ts: Date.now(),
+    scope: String(scope || 'backend'),
+    msg: String(err?.message || err || 'unknown').slice(0, 240),
+  };
+  errorRingBuffer.push(entry);
+  if (errorRingBuffer.length > 40) errorRingBuffer.shift();
+}
+
+// 6-hour rolling telemetry history buffer (1 sample / 10s = max 2,160 samples)
+const HISTORY_INTERVAL_MS = 10_000;
+const HISTORY_MAX_SAMPLES = 2160;
+const telemetryHistoryBuffer = [];
+let lastHistorySampleAt = 0;
+
+function recordHistorySample(snapshot) {
+  const now = Number(snapshot?.timestamp) || Date.now();
+  if (now - lastHistorySampleAt < HISTORY_INTERVAL_MS) return;
+  lastHistorySampleAt = now;
+  const maxTemp = Math.max(
+    Number(snapshot?.temps?.maxDie) || 0,
+    Number(snapshot?.temps?.cpu) || 0,
+    Number(snapshot?.temps?.gpu) || 0
+  );
+  telemetryHistoryBuffer.push({
+    ts: now,
+    cpu: Math.round((Number(snapshot?.cpu?.totalPercent) || 0) * 10) / 10,
+    ram: Math.round((Number(snapshot?.memory?.percent) || 0) * 10) / 10,
+    temp: Math.round(maxTemp * 10) / 10,
+    downKbps: Math.round(((Number(snapshot?.network?.rxBytesPerSec) || 0) / 1024) * 10) / 10,
+    upKbps: Math.round(((Number(snapshot?.network?.txBytesPerSec) || 0) / 1024) * 10) / 10,
+  });
+  if (telemetryHistoryBuffer.length > HISTORY_MAX_SAMPLES) {
+    telemetryHistoryBuffer.shift();
+  }
+}
+
+function getDownsampledHistory(rangeSec = 900, maxPoints = 60) {
+  const cutoff = Date.now() - Math.max(60, Number(rangeSec) || 900) * 1000;
+  const sliced = telemetryHistoryBuffer.filter((s) => s.ts >= cutoff);
+  if (sliced.length <= maxPoints) return sliced;
+  const step = sliced.length / maxPoints;
+  const out = [];
+  for (let i = 0; i < maxPoints; i++) {
+    const start = Math.floor(i * step);
+    const end = Math.min(sliced.length, Math.max(start + 1, Math.floor((i + 1) * step)));
+    let cpu = 0, ram = 0, temp = 0, downKbps = 0, upKbps = 0;
+    const cnt = end - start;
+    for (let j = start; j < end; j++) {
+      cpu += sliced[j].cpu;
+      ram += sliced[j].ram;
+      temp += sliced[j].temp;
+      downKbps += sliced[j].downKbps;
+      upKbps += sliced[j].upKbps;
+    }
+    out.push({
+      ts: sliced[end - 1].ts,
+      cpu: Math.round((cpu / cnt) * 10) / 10,
+      ram: Math.round((ram / cnt) * 10) / 10,
+      temp: Math.round((temp / cnt) * 10) / 10,
+      downKbps: Math.round((downKbps / cnt) * 10) / 10,
+      upKbps: Math.round((upKbps / cnt) * 10) / 10,
+    });
+  }
+  return out;
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+function detectLocalLlm(procs, ports) {
+  const knownRules = [
+    { match: (n, p) => p === 11434 || n.includes('ollama'), label: 'Ollama', defaultPort: 11434 },
+    { match: (n, p) => p === 1234 || n.includes('lm studio') || n.includes('lm-studio'), label: 'LM Studio', defaultPort: 1234 },
+    { match: (n, p) => (p === 8000 && n.includes('vllm')) || n.includes('vllm'), label: 'vLLM', defaultPort: 8000 },
+    { match: (n, p) => n.includes('llama-server') || n.includes('llama.cpp'), label: 'llama.cpp', defaultPort: 8080 },
+  ];
+  const found = new Map();
+  for (const proc of procs || []) {
+    const lname = String(proc.name || '').toLowerCase();
+    for (const rule of knownRules) {
+      if (rule.match(lname, 0)) {
+        const cur = found.get(rule.label) || { name: rule.label, port: null, memBytes: 0, pid: proc.pid || 0 };
+        cur.memBytes += Number(proc.memBytes) || 0;
+        if (!cur.pid && proc.pid) cur.pid = proc.pid;
+        found.set(rule.label, cur);
+      }
+    }
+  }
+  for (const pt of ports || []) {
+    const lname = String(pt.name || '').toLowerCase();
+    const portNum = Number(pt.port) || 0;
+    for (const rule of knownRules) {
+      if (rule.match(lname, portNum)) {
+        const cur = found.get(rule.label) || { name: rule.label, port: portNum, memBytes: Number(pt.memBytes) || 0, pid: pt.pid || 0 };
+        if (!cur.port) cur.port = portNum;
+        found.set(rule.label, cur);
+      }
+    }
+  }
+  return Array.from(found.values());
+}
+
+function scaledWindowDims(scale = uiScale, isCompact = compactMode) {
+  const s = Number(scale) || 1;
+  return {
+    minW: Math.round(356 * s),
+    minH: Math.round(315 * s),
+    w: Math.round(356 * s),
+    h: Math.round((isCompact ? 548 : 760) * s),
+  };
+}
+
+async function applyWindowSizeForScale(app) {
+  const dims = scaledWindowDims(uiScale, compactMode);
+  try {
+    await app.win.setMinSize(dims.minW, dims.minH);
+    await app.win.setSize(dims.w, dims.h);
+  } catch (_) {}
+  return dims;
+}
 
 function resetUiPushCache() {
   sentIconsToUi.clear();
@@ -84,6 +235,7 @@ function buildPushSnapshot(snapshot) {
     ...snapshot,
     cpu: snapshot.cpu ? { ...snapshot.cpu, topProcesses: stripIconList(snapshot.cpu.topProcesses) } : snapshot.cpu,
     memory: snapshot.memory ? { ...snapshot.memory, topProcesses: stripIconList(snapshot.memory.topProcesses) } : snapshot.memory,
+    disk: snapshot.disk ? { ...snapshot.disk, topIoProcesses: stripIconList(snapshot.disk.topIoProcesses) } : snapshot.disk,
     dev: snapshot.dev ? { ...snapshot.dev, ports: stripIconList(snapshot.dev.ports) } : snapshot.dev,
     junk: includeJunk ? snapshot.junk : null,
     diskUsage: includeDiskUsage ? snapshot.diskUsage : null,
@@ -146,6 +298,27 @@ async function spawnTextWithTimeout(args, timeoutMs = 4000) {
   } catch (_) {
     try { proc?.kill?.(); } catch (__) {}
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function spawnStatusWithTimeout(args, timeoutMs = 4000) {
+  let proc = null;
+  let timer = null;
+  try {
+    proc = tjs.spawn(args, { stdout: 'ignore', stderr: 'ignore' });
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        try { proc?.kill?.(); } catch (_) {}
+        reject(new Error('SPAWN_TIMEOUT'));
+      }, timeoutMs);
+    });
+    const st = await Promise.race([proc.wait(), timeoutPromise]);
+    return st?.exit_status === 0;
+  } catch (_) {
+    try { proc?.kill?.(); } catch (__) {}
+    return false;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -236,24 +409,6 @@ async function getLaunchAtLogin(app) {
     }
   } catch (_) {}
 
-  // Check System Events login item as fallback
-  try {
-    const sc = `tell application "System Events" to return (exists (first login item whose name is "Latata.Hub"))`;
-    const proc = tjs.spawn(['/usr/bin/osascript', '-e', sc], { stdout: 'pipe', stderr: 'ignore' });
-    const text = proc.stdout ? (await proc.stdout.text()).trim() : '';
-    await proc.wait();
-    if (text === 'true') {
-      autostartEnabled = true;
-      autostartRequiresApproval = false;
-      return { enabled: true, requiresApproval: false, status: 'enabled' };
-    }
-    if (text === 'false') {
-      autostartEnabled = false;
-      autostartRequiresApproval = false;
-      return { enabled: false, requiresApproval: false, status: 'disabled' };
-    }
-  } catch (_) {}
-
   try {
     const val = await app?.store?.get('autostart_enabled');
     if (typeof val === 'boolean') {
@@ -307,9 +462,7 @@ async function setLaunchAtLogin(app, enabled) {
           end try
           make login item at end with properties {path:"${safeAppPath}", hidden:false, name:"Latata.Hub"}
         end tell`;
-        const proc = tjs.spawn(['/usr/bin/osascript', '-e', sc], { stdout: 'ignore', stderr: 'ignore' });
-        const st = await proc.wait();
-        if (st?.exit_status === 0) {
+        if (await spawnStatusWithTimeout(['/usr/bin/osascript', '-e', sc], 5000)) {
           statusSet = true;
           resolvedEnabled = true;
         }
@@ -319,9 +472,7 @@ async function setLaunchAtLogin(app, enabled) {
             delete (every login item whose name is "Latata.Hub")
           end try
         end tell`;
-        const proc = tjs.spawn(['/usr/bin/osascript', '-e', sc], { stdout: 'ignore', stderr: 'ignore' });
-        const st = await proc.wait();
-        if (st?.exit_status === 0) {
+        if (await spawnStatusWithTimeout(['/usr/bin/osascript', '-e', sc], 5000)) {
           statusSet = true;
           resolvedEnabled = false;
         }
@@ -362,6 +513,30 @@ const ALERT_PRESSURE_RESOLVE_MS = 15_000;
 const alertCooldowns = new Map();
 const activeAlerts = new Map();    // id -> current live alert payload
 const dismissedAlerts = new Map(); // id -> { dismissedAt, value }
+const alertHistory = [];           // last 200 alert transitions (up to 7 days in memory)
+const alertHistoryKeys = new Set();
+
+function recordBackendAlertHistory(payload) {
+  if (!payload || !payload.id || !payload.title) return;
+  const dedupKey = `${payload.id}:${payload.status}:${payload.startedAt || payload.timestamp || ''}`;
+  if (alertHistoryKeys.has(dedupKey)) return;
+  alertHistoryKeys.add(dedupKey);
+  if (alertHistoryKeys.size > 400) {
+    const oldest = alertHistoryKeys.values().next().value;
+    if (oldest !== undefined) alertHistoryKeys.delete(oldest);
+  }
+  alertHistory.unshift({
+    id: payload.id,
+    level: payload.level || 'warn',
+    status: payload.status || 'info',
+    title: payload.title,
+    body: payload.body || '',
+    culprit: payload.culprit?.name || '',
+    culpritTab: payload.action?.tab || 'top-cpu',
+    ts: Number(payload.timestamp) || Date.now(),
+  });
+  if (alertHistory.length > 200) alertHistory.length = 200;
+}
 
 let highTempSince = 0;
 let highTempCoolSince = 0;
@@ -488,15 +663,104 @@ async function resolveMacmonPath(app) {
   return null;
 }
 
+function sendMacmonStreamCmd(cmd) {
+  if (!macmonStreamWriter) return;
+  try {
+    macmonStreamWriter.write(new TextEncoder().encode(cmd + '\n')).catch(() => {});
+  } catch (err) {
+    logError('macmon-stream-cmd', err);
+  }
+}
+
+export function stopMacmonStream() {
+  if (macmonStreamProc) {
+    try { macmonStreamWriter?.write(new TextEncoder().encode('quit\n')).catch(() => {}); } catch (_) {}
+    try { macmonStreamProc.kill(); } catch (_) {}
+    macmonStreamProc = null;
+  }
+  macmonStreamWriter = null;
+  macmonStreamLastPorts = null;
+}
+
+async function ensureMacmonStream(app, includePorts = true) {
+  if (macmonStreamDisabled || macmonStreamProc || macmonStreamStarting) return;
+  const bin = await resolveMacmonPath(app);
+  if (!bin) return;
+  macmonStreamStarting = true;
+  try {
+    const args = includePorts ? [bin, '--stream', '1000'] : [bin, '--stream', '1000', '--no-ports'];
+    const proc = tjs.spawn(args, { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' });
+    macmonStreamProc = proc;
+    macmonStreamLastPorts = includePorts;
+    macmonStreamWriter = proc.stdin?.getWriter ? proc.stdin.getWriter() : null;
+
+    (async () => {
+      const dec = new TextDecoder();
+      let buf = '';
+      try {
+        const reader = proc.stdout?.getReader ? proc.stdout.getReader() : null;
+        if (!reader) return;
+        while (macmonStreamProc === proc) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          buf += dec.decode(value, { stream: true });
+          let nlIdx;
+          while ((nlIdx = buf.indexOf('\n')) !== -1) {
+            const line = buf.slice(0, nlIdx).trim();
+            buf = buf.slice(nlIdx + 1);
+            if (!line) continue;
+            try {
+              const parsed = JSON.parse(line);
+              if (parsed && typeof parsed === 'object') {
+                macmonStreamLatest = parsed;
+                macmonStreamLatestAt = Date.now();
+              }
+            } catch (err) {
+              logError('macmon-stream-json', err);
+            }
+          }
+          if (buf.length > 512 * 1024) buf = '';
+        }
+      } catch (err) {
+        logError('macmon-stream-read', err);
+      } finally {
+        if (macmonStreamProc === proc) {
+          macmonStreamProc = null;
+          macmonStreamWriter = null;
+          macmonStreamLastPorts = null;
+        }
+      }
+    })();
+  } catch (err) {
+    logError('macmon-stream-spawn', err);
+    macmonStreamDisabled = true;
+    macmonStreamProc = null;
+    macmonStreamWriter = null;
+  } finally {
+    macmonStreamStarting = false;
+  }
+}
+
 async function runMacmon(app, includePorts = true) {
+  if (macmonStreamProc) {
+    if (macmonStreamLastPorts !== includePorts) {
+      macmonStreamLastPorts = includePorts;
+      sendMacmonStreamCmd(includePorts ? 'ports:1' : 'ports:0');
+    }
+    if (macmonStreamLatest && Date.now() - macmonStreamLatestAt < 4000) {
+      return macmonStreamLatest;
+    }
+  }
   const bin = await resolveMacmonPath(app);
   if (!bin) return null;
   try {
-    const args = includePorts ? [bin] : [bin, '--no-ports'];
+    const args = includePorts ? [bin, '--compact'] : [bin, '--compact', '--no-ports'];
     const text = await spawnTextWithTimeout(args, 3500);
     if (!text) return null;
     return JSON.parse(text);
-  } catch (_) {
+  } catch (err) {
+    logError('runMacmon', err);
     return null;
   }
 }
@@ -697,6 +961,7 @@ async function collectTelemetry(app) {
     lastMacmonOkAt = now;
     if (needPorts && Array.isArray(nativeData.ports)) {
       lastPortsList = nativeData.ports;
+      lastPortsTruncated = Number(nativeData.portsTruncated) || 0;
       lastPortsScanAt = now;
     }
   }
@@ -727,21 +992,32 @@ async function collectTelemetry(app) {
   // Top 10 Processes by CPU & RAM (from libproc rusage_info_v4)
   const rawProcs = Array.isArray(nativeData?.processes) ? nativeData.processes : [];
   const nextProcsMap = new Map();
+  const nextProcsIoMap = new Map();
   const dtProcsMs = prevProcsAt > 0 ? Math.max(100, now - prevProcsAt) : 0;
   const dtProcsNs = dtProcsMs * 1_000_000;
+  const dtProcsSec = dtProcsMs / 1000;
   const enrichedProcs = [];
 
   for (const p of rawProcs) {
     if (!p || !p.pid) continue;
     const cpuNs = Number(p.cpuNs) || 0;
     const memBytes = Number(p.mem) || 0;
+    const ioTotal = (Number(p.diskReadBytes) || 0) + (Number(p.diskWriteBytes) || 0);
     nextProcsMap.set(p.pid, cpuNs);
+    nextProcsIoMap.set(p.pid, ioTotal);
 
     let cpuPct = 0;
     if (dtProcsNs > 0 && prevProcs.has(p.pid)) {
       const prevNs = prevProcs.get(p.pid);
       const deltaNs = Math.max(0, cpuNs - prevNs);
       cpuPct = Math.round(((deltaNs / dtProcsNs) * 100) * 10) / 10;
+    }
+
+    let diskIoBps = 0;
+    if (dtProcsSec > 0.1 && prevProcsIo.has(p.pid)) {
+      const prevIo = prevProcsIo.get(p.pid);
+      const deltaIo = Math.max(0, ioTotal - prevIo);
+      diskIoBps = Math.round(deltaIo / dtProcsSec);
     }
 
     const memPct = memRaw.total > 0 ? Math.round(((memBytes / memRaw.total) * 100) * 10) / 10 : 0;
@@ -755,9 +1031,11 @@ async function collectTelemetry(app) {
       memPercent: memPct,
       cpuPercent: cpuPct,
       cpuNs,
+      diskIoBps,
     });
   }
   prevProcs = nextProcsMap;
+  prevProcsIo = nextProcsIoMap;
   prevProcsAt = now;
 
   const topCpuRaw = [...enrichedProcs]
@@ -766,6 +1044,11 @@ async function collectTelemetry(app) {
 
   const topRamRaw = [...enrichedProcs]
     .sort((a, b) => (b.memBytes - a.memBytes) || (b.cpuPercent - a.cpuPercent))
+    .slice(0, 10);
+
+  const topIoRaw = [...enrichedProcs]
+    .filter((p) => p.diskIoBps > 0)
+    .sort((a, b) => (b.diskIoBps - a.diskIoBps) || (b.cpuPercent - a.cpuPercent))
     .slice(0, 10);
 
   const rawPorts = (needPorts && Array.isArray(nativeData?.ports)) ? nativeData.ports : lastPortsList;
@@ -790,6 +1073,7 @@ async function collectTelemetry(app) {
   const iconPathsToResolve = [
     ...topCpuRaw.map((p) => p.iconPath),
     ...topRamRaw.map((p) => p.iconPath),
+    ...topIoRaw.map((p) => p.iconPath),
     ...sortedPorts.map((p) => p.iconPath),
   ];
   await resolveMissingIcons(iconPathsToResolve, app);
@@ -803,6 +1087,7 @@ async function collectTelemetry(app) {
     cpuPercent: p.cpuPercent,
     memBytes: p.memBytes,
     memPercent: p.memPercent,
+    diskIoBps: p.diskIoBps,
   }));
 
   memory.topProcesses = topRamRaw.map((p, idx) => ({
@@ -814,8 +1099,10 @@ async function collectTelemetry(app) {
     memBytes: p.memBytes,
     memPercent: p.memPercent,
     cpuPercent: p.cpuPercent,
+    diskIoBps: p.diskIoBps,
   }));
 
+  const llmServers = detectLocalLlm(enrichedProcs, sortedPorts);
   const dev = {
     ports: sortedPorts.map((pt) => ({
       port: pt.port,
@@ -827,6 +1114,8 @@ async function collectTelemetry(app) {
       iconKey: pt.iconPath || pt.name,
       icon: iconCache.get(pt.iconPath) || null,
     })),
+    portsTruncated: lastPortsTruncated,
+    llm: llmServers,
     docker: {
       running: Boolean(nativeData?.docker?.running),
       memoryBytes: Number(nativeData?.docker?.memoryBytes || 0),
@@ -871,6 +1160,8 @@ async function collectTelemetry(app) {
     sessionTxBytes: sessionStartNet ? Math.max(0, netRaw.txBytes - sessionStartNet.txBytes) : 0,
     pingMs: latestPingMs,
     jitterMs: latestJitterMs,
+    vpnActive: Boolean(netRaw.vpnActive),
+    vpnInterface: netRaw.vpnInterface || '',
   };
 
   // Wi-Fi
@@ -960,6 +1251,16 @@ async function collectTelemetry(app) {
     }
   }
   disk.percent = disk.total > 0 ? Math.min(100, Math.round((disk.used / disk.total) * 1000) / 10) : 0;
+  disk.topIoProcesses = topIoRaw.map((p, idx) => ({
+    rank: idx + 1,
+    pid: p.pid,
+    name: p.name,
+    iconKey: p.iconPath || p.name,
+    icon: iconCache.get(p.iconPath) || null,
+    diskIoBps: p.diskIoBps,
+    memBytes: p.memBytes,
+    cpuPercent: p.cpuPercent,
+  }));
 
   // Caffeinate (only treat our own managed process as active so toggle always works;
   // report external caffeinate separately without hijacking the UI button)
@@ -996,6 +1297,20 @@ async function collectTelemetry(app) {
     runJunkScanOnce(app).catch(() => {});
   }
 
+  if ((activeUiTab === 'sensors' || activeUiTab === 'dashboard') && now - lastSleepBlockersAt > 15_000) {
+    lastSleepBlockersAt = now;
+    resolveMacmonPath(app)
+      .then((bin) => (bin ? spawnTextWithTimeout([bin, '--sleep-blockers'], 3000) : null))
+      .then((text) => {
+        if (!text) return;
+        const parsed = JSON.parse(text);
+        if (parsed?.ok && Array.isArray(parsed.blockers)) {
+          lastSleepBlockers = parsed.blockers;
+        }
+      })
+      .catch(() => {});
+  }
+
   const snapshot = {
     timestamp: now,
     macmonOk,
@@ -1019,9 +1334,12 @@ async function collectTelemetry(app) {
     disk,
     junk: latestJunkScan,
     diskUsage: latestDiskUsage,
+    sleepBlockers: lastSleepBlockers,
+    updateAvailable: latestUpdateInfo,
     dev,
   };
   latestTelemetrySnapshot = snapshot;
+  recordHistorySample(snapshot);
   return snapshot;
 }
 
@@ -1124,6 +1442,7 @@ function getTopVisibleActiveAlert() {
 }
 
 function pushSmartAlert(app, payload) {
+  recordBackendAlertHistory(payload);
   try {
     app?.push?.('smart-alert', payload);
   } catch (_) {}
@@ -1720,7 +2039,170 @@ export const api = {
       autostartEnabled,
       autostartRequiresApproval,
       activeAlert: getTopVisibleActiveAlert(),
+      alertHistory: alertHistory.slice(0, 200),
     };
+  },
+
+  async exportIncidentLog({ content = '', filename = '' } = {}, _app) {
+    try {
+      const home = tjs.env.HOME || '';
+      if (!home) return { ok: false, error: 'NO_HOME' };
+      const rawContent = String(content || '');
+      if (rawContent.length > 512 * 1024) {
+        return { ok: false, error: 'CONTENT_TOO_LARGE' };
+      }
+      const safeName = String(filename || '')
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 80) || `latata-hub-incidents-${new Date().toISOString().slice(0, 10)}.txt`;
+      const baseName = safeName.endsWith('.txt') ? safeName.slice(0, -4) : safeName;
+      let finalName = `${baseName}.txt`;
+      let fullPath = `${home}/Downloads/${finalName}`;
+      for (let suffix = 2; suffix <= 99; suffix++) {
+        const exists = await tjs.stat(fullPath).then(() => true).catch(() => false);
+        if (!exists) break;
+        finalName = `${baseName}-${suffix}.txt`;
+        fullPath = `${home}/Downloads/${finalName}`;
+      }
+      const enc = new TextEncoder();
+      const fh = await tjs.open(fullPath, 'w');
+      try {
+        await fh.write(enc.encode(rawContent));
+      } finally {
+        await fh.close();
+      }
+      return { ok: true, path: fullPath, filename: finalName };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  },
+
+  async getSleepBlockers(_params, app) {
+    const bin = await resolveMacmonPath(app);
+    if (!bin) return { ok: false, blockers: [] };
+    try {
+      const text = await spawnTextWithTimeout([bin, '--sleep-blockers'], 3500);
+      if (text) {
+        const parsed = JSON.parse(text);
+        if (parsed?.ok && Array.isArray(parsed.blockers)) {
+          lastSleepBlockers = parsed.blockers;
+          lastSleepBlockersAt = Date.now();
+          return parsed;
+        }
+      }
+    } catch (err) {
+      logError('getSleepBlockers', err);
+    }
+    return { ok: false, blockers: lastSleepBlockers };
+  },
+
+  async getTelemetryHistory({ rangeSec = 900 } = {}, _app) {
+    return { ok: true, rangeSec: Number(rangeSec) || 900, samples: getDownsampledHistory(rangeSec, 60) };
+  },
+
+  async getDebugLog(_params, _app) {
+    return { ok: true, errors: errorRingBuffer.slice(-40) };
+  },
+
+  async setUiPreferences({ theme, density, widgetMode, autoUpdate, skipRunning } = {}, app) {
+    if (theme === 'auto' || theme === 'dark' || theme === 'light') {
+      uiTheme = theme;
+      try { await app?.store?.set('ui_theme', uiTheme); } catch (_) {}
+    }
+    if (density === 'compact' || density === 'comfortable') {
+      uiDensity = density;
+      try { await app?.store?.set('ui_density', uiDensity); } catch (_) {}
+    }
+    if (widgetMode === 'desktop' || widgetMode === 'popover') {
+      widgetDisplayMode = widgetMode;
+      try { await app?.store?.set('widget_display_mode', widgetDisplayMode); } catch (_) {}
+      if (widgetDisplayMode === 'popover') {
+        try { await app?.win?.setLevel('floating'); await app?.win?.setAlwaysOnTop(true); } catch (_) {}
+      } else if (desktopWidgetMode) {
+        try { await app?.win?.setAlwaysOnTop(false); await app?.win?.setLevel('normal'); } catch (_) {}
+      }
+    }
+    if (typeof autoUpdate === 'boolean') {
+      autoUpdateCheck = autoUpdate;
+      try { await app?.store?.set('auto_update_check', autoUpdateCheck); } catch (_) {}
+    }
+    if (typeof skipRunning === 'boolean') {
+      skipRunningClean = skipRunning;
+      try { await app?.store?.set('skip_running_clean', skipRunningClean); } catch (_) {}
+    }
+    return { ok: true, theme: uiTheme, density: uiDensity, widgetMode: widgetDisplayMode, autoUpdate: autoUpdateCheck, skipRunning: skipRunningClean };
+  },
+
+  async checkForUpdates({ currentVersion = '1.7.0' } = {}, _app) {
+    try {
+      const resp = await withStageTimeout(
+        (signal) => fetch('https://api.github.com/repos/wojtaczu/Latata-Hub/releases/latest', {
+          headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Latata.Hub' },
+          ...(signal ? { signal } : {}),
+        }),
+        6000,
+        'UPDATE_CHECK_TIMEOUT'
+      );
+      if (!resp.ok) return { ok: false, error: `HTTP_${resp.status}` };
+      const data = await resp.json();
+      const latestTag = String(data?.tag_name || '').trim();
+      const url = String(data?.html_url || 'https://github.com/wojtaczu/Latata-Hub/releases');
+      const hasUpdate = Boolean(latestTag) && compareSemver(latestTag, currentVersion) > 0;
+      latestUpdateInfo = hasUpdate ? { version: latestTag, url } : null;
+      return { ok: true, currentVersion, latestVersion: latestTag || currentVersion, hasUpdate, url };
+    } catch (err) {
+      logError('checkForUpdates', err);
+      return { ok: false, error: String(err?.message || err) };
+    }
+  },
+
+  async exportDiagnostics({ version = '1.7.0', incidents = [] } = {}, app) {
+    try {
+      const snap = latestTelemetrySnapshot || (await collectTelemetry(app));
+      const nowIso = new Date().toISOString();
+      const lines = [
+        `Latata.Hub Diagnostics Report — v${version}`,
+        `Generated: ${nowIso}`,
+        '='.repeat(56),
+        `Host/Model: ${snap?.cpu?.model || 'Mac'} (${snap?.cpu?.hwModel || '—'})`,
+        `Cores: ${snap?.cpu?.coreCount || 0} (${snap?.cpu?.pCores || 0}P + ${snap?.cpu?.eCores || 0}E) | Uptime: ${Math.floor((snap?.cpu?.uptime || 0) / 60)} min`,
+        `CPU: ${snap?.cpu?.totalPercent || 0}% | Load: ${(snap?.cpu?.loadAvg || []).map((v) => Number(v).toFixed(2)).join(' / ')}`,
+        `RAM: ${((snap?.memory?.used || 0) / 1024 ** 3).toFixed(2)} / ${((snap?.memory?.total || 0) / 1024 ** 3).toFixed(1)} GB (${snap?.memory?.percent || 0}%) | Swap: ${((snap?.memory?.swapUsed || 0) / 1024 ** 3).toFixed(2)} GB | Pressure: ${snap?.memory?.pressureLevel || 1}`,
+        `Disk: ${snap?.disk?.name || 'Macintosh HD'} — free ${((snap?.disk?.free || 0) / 1e9).toFixed(1)} / ${((snap?.disk?.total || 0) / 1e9).toFixed(1)} GB (${snap?.disk?.percent || 0}% used)`,
+        `GPU: ${snap?.gpu?.deviceUtilization || 0}% | Temps: CPU ${snap?.temps?.cpu || 0}°C, GPU ${snap?.temps?.gpu || 0}°C, MaxDie ${snap?.temps?.maxDie || 0}°C, SSD ${snap?.temps?.ssd || 0}°C`,
+        `Battery: ${snap?.battery?.percent ?? '—'}% | Health: ${snap?.battery?.healthPercent ?? '—'}% | Cycles: ${snap?.battery?.cycleCount ?? '—'} | Charging: ${Boolean(snap?.battery?.charging)}`,
+        `Network: ${snap?.network?.interface || 'en0'} | Ping: ${snap?.network?.pingMs ?? '—'} ms (±${snap?.network?.jitterMs ?? '—'} ms) | VPN: ${Boolean(snap?.network?.vpnActive)}`,
+        `Docker: ${Boolean(snap?.dev?.docker?.running)} (${snap?.dev?.docker?.engine || 'Docker'}) | Ports: ${(snap?.dev?.ports || []).length} (truncated: ${snap?.dev?.portsTruncated || 0})`,
+        `Local LLM: ${(snap?.dev?.llm || []).map((l) => `${l.name}:${l.port || '?'} (${Math.round((l.memBytes || 0) / 1048576)} MB)`).join(', ') || 'none'}`,
+        '',
+        'Top CPU Processes:',
+        ...(snap?.cpu?.topProcesses || []).map((p) => `  #${p.rank} ${p.name} (PID ${p.pid}) — ${p.cpuPercent}% CPU, ${Math.round((p.memBytes || 0) / 1048576)} MB, IO ${Math.round((p.diskIoBps || 0) / 1024)} KB/s`),
+        '',
+        'Top RAM Processes:',
+        ...(snap?.memory?.topProcesses || []).map((p) => `  #${p.rank} ${p.name} (PID ${p.pid}) — ${Math.round((p.memBytes || 0) / 1048576)} MB`),
+        '',
+        'Listening TCP Ports:',
+        ...(snap?.dev?.ports || []).map((pt) => `  :${pt.port} (${pt.address}) — ${pt.name} (PID ${pt.pid})`),
+        '',
+        'Sleep Blockers (pmset):',
+        ...((snap?.sleepBlockers || []).length ? snap.sleepBlockers.map((b) => `  ${b.name} (PID ${b.pid}) ${b.duration} — ${b.reason}`) : ['  (none)']),
+        '',
+        `Recent Alerts (${Array.isArray(incidents) ? incidents.length : alertHistory.length}):`,
+        ...(Array.isArray(incidents) && incidents.length > 0
+          ? incidents.slice(0, 50).map((it) => `  [${it.date || ''} ${it.time || ''}] [${String(it.level || 'warn').toUpperCase()}] ${it.title} — ${it.body}`)
+          : alertHistory.slice(0, 50).map((it) => `  [${new Date(it.ts).toISOString()}] [${String(it.level || 'warn').toUpperCase()}] ${it.title} — ${it.body}`)),
+        '',
+        `Backend Error Ring-Buffer (${errorRingBuffer.length}):`,
+        ...(errorRingBuffer.length ? errorRingBuffer.map((e) => `  [${new Date(e.ts).toISOString()}] [${e.scope}] ${e.msg}`) : ['  (clean)']),
+        '',
+      ];
+      return await api.exportIncidentLog({
+        content: lines.join('\n'),
+        filename: `latata-hub-diag-${nowIso.slice(0, 10)}.txt`,
+      }, app);
+    } catch (err) {
+      logError('exportDiagnostics', err);
+      return { ok: false, error: String(err?.message || err) };
+    }
   },
 
   async dismissAlert({ id = '' } = {}, app) {
@@ -1752,20 +2234,25 @@ export const api = {
       alertThermalThresholdC = 92;
       alertThermalResolveC = 84;
       alertThermalEscalateC = 99;
+      try { await app?.store?.set('thermal_profile', 'quiet'); } catch (_) {}
     } else if (thermalProfile === 'aggressive') {
       alertThermalThresholdC = 80;
       alertThermalResolveC = 73;
       alertThermalEscalateC = 90;
+      try { await app?.store?.set('thermal_profile', 'aggressive'); } catch (_) {}
     } else if (thermalProfile === 'standard') {
       alertThermalThresholdC = 85;
       alertThermalResolveC = 78;
       alertThermalEscalateC = 95;
+      try { await app?.store?.set('thermal_profile', 'standard'); } catch (_) {}
     }
     if (typeof batt80Enabled === 'boolean') {
       alertBatt80Enabled = batt80Enabled;
+      try { await app?.store?.set('alert_batt80', batt80Enabled); } catch (_) {}
     }
     if (trayMode === 'cpu-ram' || trayMode === 'cpu-temp' || trayMode === 'icon-only') {
       trayDisplayMode = trayMode;
+      try { await app?.store?.set('tray_mode', trayMode); } catch (_) {}
       if (latestTelemetrySnapshot) {
         updateTrayMenu(app, latestTelemetrySnapshot);
       }
@@ -1802,6 +2289,7 @@ export const api = {
   async setLanguage({ lang } = {}, app) {
     lastUiHeartbeatAt = Date.now();
     appLang = lang === 'en' ? 'en' : 'pl';
+    try { await app?.store?.set('lang', appLang); } catch (_) {}
     try {
       if (latestTelemetrySnapshot) {
         updateTrayMenu(app, latestTelemetrySnapshot);
@@ -1834,12 +2322,26 @@ export const api = {
 
   async toggleCompactMode({ value } = {}, app) {
     compactMode = typeof value === 'boolean' ? value : !compactMode;
-    if (compactMode) {
-      await app.win.setSize(356, 548);
-    } else {
-      await app.win.setSize(356, 760);
-    }
+    await applyWindowSizeForScale(app);
     return { compactMode };
+  },
+
+  async setUiScale({ scale = 1 } = {}, app) {
+    const allowed = [1, 1.15, 1.3];
+    const num = Number(scale) || 1;
+    let best = 1;
+    let bestDiff = Math.abs(num - 1);
+    for (const opt of allowed) {
+      const diff = Math.abs(num - opt);
+      if (diff < bestDiff) {
+        best = opt;
+        bestDiff = diff;
+      }
+    }
+    uiScale = best;
+    try { await app?.store?.set('ui_scale', uiScale); } catch (_) {}
+    const dims = await applyWindowSizeForScale(app);
+    return { ok: true, scale: uiScale, width: dims.w, height: dims.h };
   },
 
   async setTooltipsState({ enabled } = {}, app) {
@@ -1884,8 +2386,7 @@ export const api = {
       if (typeof app.openURL === 'function') {
         await app.openURL(str);
       } else {
-        const proc = tjs.spawn(['/usr/bin/open', str], { stdout: 'ignore', stderr: 'ignore' });
-        await proc.wait();
+        await spawnStatusWithTimeout(['/usr/bin/open', str], 4000);
       }
       return { ok: true };
     } catch (_) {
@@ -1941,13 +2442,7 @@ export const api = {
   async cleanRamAndDns(_params, app) {
     const bin = await resolveMacmonPath(app);
     if (bin) {
-      try {
-        const proc = tjs.spawn([bin, '--flush-cache'], {
-          stdout: 'pipe',
-          stderr: 'ignore',
-        });
-        await proc.wait();
-      } catch (_) {}
+      await spawnTextWithTimeout([bin, '--flush-cache'], 5000);
     }
 
     const afterSnap = await collectTelemetry(app);
@@ -1987,26 +2482,24 @@ export const api = {
     const bin = await resolveMacmonPath(app);
     if (!bin) return { ok: false, error: 'NO_MACMON' };
     try {
-      const proc = tjs.spawn([bin, '--reveal', std], {
-        stdout: 'pipe',
-        stderr: 'ignore',
-      });
-      const text = proc.stdout ? await proc.stdout.text() : '';
-      await proc.wait();
-      return text ? JSON.parse(text) : { ok: true };
+      const text = await spawnTextWithTimeout([bin, '--reveal', std], 4000);
+      return text ? JSON.parse(text) : { ok: false, error: 'TIMEOUT' };
     } catch (_) {
       return { ok: false, error: 'SPAWN_FAILED' };
     }
   },
 
-  async openPrivacySettings(_params, app) {
-    try {
-      await tjs.spawn(['/usr/bin/open', 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'], { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
-    } catch (_) {}
-    return { ok: true };
+  async openPrivacySettings({ scope = '' } = {}, _app) {
+    const s = String(scope || '').toLowerCase();
+    const isFilesScope = s.includes('/downloads') || s.includes('/desktop');
+    const target = isFilesScope
+      ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'
+      : 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles';
+    await spawnStatusWithTimeout(['/usr/bin/open', target], 4000);
+    return { ok: true, targetType: isFilesScope ? 'files-and-folders' : 'full-disk-access' };
   },
 
-  async cleanSystemJunk({ categories } = {}, app) {
+  async cleanSystemJunk({ categories, skipRunning } = {}, app) {
     if (!Array.isArray(categories) || categories.length === 0) {
       return { ok: false, error: 'EMPTY_CATEGORIES' };
     }
@@ -2018,14 +2511,11 @@ export const api = {
     if (!bin) {
       return { ok: false, error: 'NO_MACMON' };
     }
+    const shouldSkipRunning = typeof skipRunning === 'boolean' ? skipRunning : skipRunningClean;
     try {
-      const proc = tjs.spawn([bin, '--clean-junk', ...cats], {
-        stdout: 'pipe',
-        stderr: 'ignore',
-      });
-      const text = proc.stdout ? await proc.stdout.text() : '';
-      await proc.wait();
-      const parsed = text ? JSON.parse(text) : { ok: false };
+      const args = [bin, '--clean-junk', ...cats, ...(shouldSkipRunning ? ['--skip-running'] : [])];
+      const text = await spawnTextWithTimeout(args, 25000);
+      const parsed = text ? JSON.parse(text) : { ok: false, error: 'CLEAN_TIMEOUT' };
       if (parsed?.scan) {
         latestJunkScan = parsed.scan;
         lastJunkScanAt = Date.now();
@@ -2051,13 +2541,8 @@ export const api = {
     try {
       const sig = force ? '9' : '15';
       const args = name ? [bin, '--kill', String(targetPid), sig, String(name)] : [bin, '--kill', String(targetPid), sig];
-      const proc = tjs.spawn(args, {
-        stdout: 'pipe',
-        stderr: 'ignore',
-      });
-      const out = proc.stdout ? await proc.stdout.text() : '';
-      await proc.wait();
-      const parsed = out ? JSON.parse(out) : { ok: false };
+      const out = await spawnTextWithTimeout(args, 4000);
+      const parsed = out ? JSON.parse(out) : { ok: false, error: 'KILL_TIMEOUT' };
       setTimeout(async () => {
         try {
           const snap = await collectTelemetry(app);
@@ -2139,75 +2624,90 @@ export const api = {
       const targetDurationMs = 15_000;
       const targetBytes = resolvedMode === 'quick' ? 15_000_000 : (isLongMode ? 100_000_000 : 50_000_000);
 
-      const { received, totalSec, peakMbps } = await withStageTimeout(
-        async (dlSignal) => {
-          const tStart = Date.now();
-          let bytesReceived = 0;
-          let maxMbps = 0;
-          let lastPush = Date.now();
-
-          while (true) {
-            const resp = await fetch(`https://speed.cloudflare.com/__down?bytes=${targetBytes}`, {
-              cache: 'no-store',
-              ...(dlSignal ? { signal: dlSignal } : {}),
-            });
-            if (!resp.ok || !resp.body) {
-              throw new Error('HTTP ' + resp.status);
-            }
-
-            const reader = resp.body.getReader();
-            let stopTimeReached = false;
-
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                bytesReceived += value.byteLength;
-                const now = Date.now();
-                const elapsedMs = now - tStart;
-                if (now - lastPush > 130) {
-                  const elapsedSec = Math.max(0.05, elapsedMs / 1000);
-                  const currentMbps = Math.round(((bytesReceived * 8) / elapsedSec / 1_000_000) * 10) / 10;
-                  if (currentMbps > maxMbps) maxMbps = currentMbps;
-                  const ratio = isLongMode
-                    ? Math.min(1, elapsedMs / targetDurationMs)
-                    : Math.min(1, bytesReceived / targetBytes);
-                  const pct = Math.min(68, Math.round(18 + ratio * 50));
-                  const remainingSec = isLongMode ? Math.max(0, Math.ceil((targetDurationMs - elapsedMs) / 1000)) : null;
-                  app.push('speedtest-progress', {
-                    phase: 'download',
-                    progress: pct,
-                    downloadMbps: currentMbps,
-                    peakMbps: maxMbps,
-                    latencyMs,
-                    jitterMs,
-                    mode: resolvedMode,
-                    remainingSec,
-                  });
-                  lastPush = now;
+      const { received, totalSec, peakMbps, partial } = await (async () => {
+        const tStart = Date.now();
+        let bytesReceived = 0;
+        let maxMbps = 0;
+        let lastPush = Date.now();
+        try {
+          return await withStageTimeout(
+            async (dlSignal) => {
+              while (true) {
+                const resp = await fetch(`https://speed.cloudflare.com/__down?bytes=${targetBytes}`, {
+                  cache: 'no-store',
+                  ...(dlSignal ? { signal: dlSignal } : {}),
+                });
+                if (!resp.ok || !resp.body) {
+                  throw new Error('HTTP ' + resp.status);
                 }
-                if (isLongMode && elapsedMs >= targetDurationMs) {
-                  stopTimeReached = true;
-                  try { await reader.cancel(); } catch (_) {}
+
+                const reader = resp.body.getReader();
+                let stopTimeReached = false;
+
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  if (value) {
+                    bytesReceived += value.byteLength;
+                    const now = Date.now();
+                    const elapsedMs = now - tStart;
+                    if (now - lastPush > 130) {
+                      const elapsedSec = Math.max(0.05, elapsedMs / 1000);
+                      const currentMbps = Math.round(((bytesReceived * 8) / elapsedSec / 1_000_000) * 10) / 10;
+                      if (currentMbps > maxMbps) maxMbps = currentMbps;
+                      const ratio = isLongMode
+                        ? Math.min(1, elapsedMs / targetDurationMs)
+                        : Math.min(1, bytesReceived / targetBytes);
+                      const pct = Math.min(68, Math.round(18 + ratio * 50));
+                      const remainingSec = isLongMode ? Math.max(0, Math.ceil((targetDurationMs - elapsedMs) / 1000)) : null;
+                      app.push('speedtest-progress', {
+                        phase: 'download',
+                        progress: pct,
+                        downloadMbps: currentMbps,
+                        peakMbps: maxMbps,
+                        latencyMs,
+                        jitterMs,
+                        mode: resolvedMode,
+                        remainingSec,
+                      });
+                      lastPush = now;
+                    }
+                    if (isLongMode && elapsedMs >= targetDurationMs) {
+                      stopTimeReached = true;
+                      try { await reader.cancel(); } catch (_) {}
+                      break;
+                    }
+                  }
+                }
+
+                if (!isLongMode || stopTimeReached || (Date.now() - tStart) >= targetDurationMs) {
                   break;
                 }
               }
-            }
 
-            if (!isLongMode || stopTimeReached || (Date.now() - tStart) >= targetDurationMs) {
-              break;
-            }
+              return {
+                received: bytesReceived,
+                totalSec: Math.max(0.05, (Date.now() - tStart) / 1000),
+                peakMbps: maxMbps,
+                partial: false,
+              };
+            },
+            downloadLimit,
+            'DOWNLOAD_TIMEOUT'
+          );
+        } catch (dlErr) {
+          const elapsedSec = (Date.now() - tStart) / 1000;
+          if (dlErr?.message === 'DOWNLOAD_TIMEOUT' && bytesReceived >= 1_000_000 && elapsedSec >= 1.5) {
+            return {
+              received: bytesReceived,
+              totalSec: Math.max(0.05, elapsedSec),
+              peakMbps: maxMbps,
+              partial: true,
+            };
           }
-
-          return {
-            received: bytesReceived,
-            totalSec: Math.max(0.05, (Date.now() - tStart) / 1000),
-            peakMbps: maxMbps,
-          };
-        },
-        downloadLimit,
-        'DOWNLOAD_TIMEOUT'
-      );
+          throw dlErr;
+        }
+      })();
 
       const finalMbps = Math.round(((received * 8) / totalSec / 1_000_000) * 10) / 10;
       const finalMBps = Math.round((received / totalSec / 1_000_000) * 100) / 100;
@@ -2225,10 +2725,17 @@ export const api = {
           jitterMs,
           mode: resolvedMode,
         });
-        const uploadBytes = resolvedMode === 'quick' ? 3_000_000 : (resolvedMode === 'long' ? 12_000_000 : 6_000_000);
+        const uploadBytes = resolvedMode === 'quick' ? 3_000_000 : (resolvedMode === 'long' ? 8_000_000 : 5_000_000);
         const upPayload = new Uint8Array(uploadBytes);
-        for (let i = 0; i < Math.min(4096, uploadBytes); i++) {
-          upPayload[i] = (i * 31) & 0xff;
+        const seedChunk = new Uint8Array(4096);
+        let lfsr = 0x5a7c13;
+        for (let i = 0; i < seedChunk.length; i++) {
+          lfsr = (lfsr * 1664525 + 1013904223) >>> 0;
+          seedChunk[i] = (lfsr >>> 24) & 0xff;
+        }
+        for (let off = 0; off < uploadBytes; off += seedChunk.length) {
+          const sliceLen = Math.min(seedChunk.length, uploadBytes - off);
+          upPayload.set(sliceLen === seedChunk.length ? seedChunk : seedChunk.subarray(0, sliceLen), off);
         }
         const upRes = await withStageTimeout(
           async (upSignal) => {
@@ -2261,6 +2768,7 @@ export const api = {
       const result = {
         ok: true,
         mode: resolvedMode,
+        partial: Boolean(partial),
         downloadMbps: finalMbps,
         downloadMBps: finalMBps,
         uploadMbps,
@@ -2292,9 +2800,46 @@ export const api = {
 };
 
 export async function init(app) {
+  // Hydrate saved user preferences before first tray/alert/window render (avoids default flash)
   try {
-    await app.win.setMinSize(356, 315);
-    await app.win.setSize(356, 548);
+    const savedLang = await app?.store?.get('lang');
+    if (savedLang === 'en' || savedLang === 'pl') appLang = savedLang;
+    const savedTray = await app?.store?.get('tray_mode');
+    if (savedTray === 'cpu-ram' || savedTray === 'cpu-temp' || savedTray === 'icon-only') trayDisplayMode = savedTray;
+    const savedProfile = await app?.store?.get('thermal_profile');
+    if (savedProfile === 'quiet') {
+      alertThermalThresholdC = 92; alertThermalResolveC = 84; alertThermalEscalateC = 99;
+    } else if (savedProfile === 'aggressive') {
+      alertThermalThresholdC = 80; alertThermalResolveC = 73; alertThermalEscalateC = 90;
+    }
+    const savedBatt80 = await app?.store?.get('alert_batt80');
+    if (typeof savedBatt80 === 'boolean') alertBatt80Enabled = savedBatt80;
+    const savedScale = await app?.store?.get('ui_scale');
+    if (savedScale === 1 || savedScale === 1.15 || savedScale === 1.3) uiScale = savedScale;
+    const savedTheme = await app?.store?.get('ui_theme');
+    if (savedTheme === 'auto' || savedTheme === 'dark' || savedTheme === 'light') uiTheme = savedTheme;
+    const savedDensity = await app?.store?.get('ui_density');
+    if (savedDensity === 'compact' || savedDensity === 'comfortable') uiDensity = savedDensity;
+    const savedMode = await app?.store?.get('widget_display_mode');
+    if (savedMode === 'desktop' || savedMode === 'popover') widgetDisplayMode = savedMode;
+    const savedAutoUpd = await app?.store?.get('auto_update_check');
+    if (typeof savedAutoUpd === 'boolean') autoUpdateCheck = savedAutoUpd;
+    const savedSkipRun = await app?.store?.get('skip_running_clean');
+    if (typeof savedSkipRun === 'boolean') skipRunningClean = savedSkipRun;
+  } catch (err) {
+    logError('init-store', err);
+  }
+
+  // Start persistent NDJSON macmon --stream daemon for low overhead
+  await ensureMacmonStream(app, activeUiTab === 'procs' && activeUiProcsSub === 'dev');
+  if (autoUpdateCheck) {
+    setTimeout(() => { api.checkForUpdates({ currentVersion: '1.7.0' }, app).catch(() => {}); }, 8000);
+  }
+
+  try {
+    const dims = scaledWindowDims(uiScale, compactMode);
+    await app.win.setMinSize(dims.minW, dims.minH);
+    await app.win.setSize(dims.w, dims.h);
     await app.win.setAlwaysOnTop(false);
     await app.win.setLevel('normal');
     await app.win.setAllSpaces(true);
@@ -2351,6 +2896,10 @@ export async function init(app) {
       if (!uiVisible && tickCount % 4 !== 0) {
         tickCount++;
         return;
+      }
+
+      if (!macmonStreamProc && !macmonStreamDisabled && tickCount % 5 === 0) {
+        await ensureMacmonStream(app, activeUiTab === 'procs' && activeUiProcsSub === 'dev');
       }
 
       const snapshot = await collectTelemetry(app);
@@ -2413,6 +2962,12 @@ export async function onWindowState(info, app) {
         app?.push?.('telemetry', buildPushSnapshot(latestTelemetrySnapshot));
       } catch (_) {}
     }
+  } else if (info && info.focused === false && widgetDisplayMode === 'popover' && windowShown) {
+    try {
+      await app?.win?.hide?.();
+      windowShown = false;
+      uiVisible = false;
+    } catch (_) {}
   }
 }
 
@@ -2436,9 +2991,18 @@ export async function onHotkey(id, app) {
 
 export async function onTray(id, app) {
   if (!id || id === 'show') {
-    await app.win.show();
-    windowShown = true;
-    uiVisible = true;
+    if (widgetDisplayMode === 'popover' && windowShown && typeof app?.win?.hide === 'function') {
+      await app.win.hide();
+      windowShown = false;
+      uiVisible = false;
+    } else {
+      await app.win.show();
+      windowShown = true;
+      uiVisible = true;
+      if (latestTelemetrySnapshot) {
+        try { app?.push?.('telemetry', buildPushSnapshot(latestTelemetrySnapshot)); } catch (_) {}
+      }
+    }
   } else if (id === 'toggle-layer') {
     desktopWidgetMode = !desktopWidgetMode;
     if (desktopWidgetMode) {
@@ -2451,11 +3015,7 @@ export async function onTray(id, app) {
     app.push('window-mode', { desktopWidgetMode, compactMode });
   } else if (id === 'toggle-compact') {
     compactMode = !compactMode;
-    if (compactMode) {
-      await app.win.setSize(356, 548);
-    } else {
-      await app.win.setSize(356, 760);
-    }
+    await applyWindowSizeForScale(app);
     app.push('window-mode', { desktopWidgetMode, compactMode });
   } else if (id === 'toggle-tooltips') {
     tooltipsEnabled = !tooltipsEnabled;
@@ -2474,6 +3034,7 @@ export async function onTray(id, app) {
       });
     } catch (_) {}
   } else if (id === 'quit') {
+    stopMacmonStream();
     app.quit();
   }
 }
